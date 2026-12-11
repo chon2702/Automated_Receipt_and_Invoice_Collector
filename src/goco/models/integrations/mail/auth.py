@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import sys
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -14,14 +15,34 @@ class AuthRequired(Exception):
     pass
 
 
+def system_backend(platform=None):
+    """The operating system vault: Windows Credential Manager or the macOS login Keychain.
+
+    The backend is chosen explicitly, never through keyring's automatic selection, so the
+    token can never fall back to a third-party or plaintext store.
+    """
+    platform = platform or ('nt' if os.name == 'nt' else sys.platform)
+    if platform == 'nt':
+        from keyring.backends.Windows import WinVaultKeyring
+        return WinVaultKeyring()
+    if platform == 'darwin':
+        try:
+            from keyring.backends import macOS
+            macOS.Keyring.priority  # raises unless the Security framework is usable
+        except Exception:
+            raise AuthRequired('credential_store_unavailable') from None
+        return macOS.Keyring()
+    raise AuthRequired('credential_store_unsupported')
+
+
+def store_name(platform=None):
+    platform = platform or ('nt' if os.name == 'nt' else sys.platform)
+    return {'nt': 'Windows credential storage', 'darwin': 'the macOS Keychain'}.get(platform, 'the system vault')
+
+
 class CredentialStore:
     def __init__(self, backend=None):
-        if backend is None:
-            if os.name != 'nt': raise AuthRequired('windows_vault_required')
-            # Explicit OS backend prevents fallback to a third-party plaintext store.
-            from keyring.backends.Windows import WinVaultKeyring
-            backend=WinVaultKeyring()
-        self.backend=backend
+        self.backend=backend if backend is not None else system_backend()
 
     def get(self, secret_ref):
         try:
@@ -66,7 +87,7 @@ def login(mailbox,secrets):
             raise ValueError()
         flow=InstalledAppFlow.from_client_config(data,scopes=[READONLY])
         credentials=flow.run_local_server(host='127.0.0.1',port=0,open_browser=True,timeout_seconds=180,
-            access_type='offline',prompt='consent',login_hint=mailbox['address'],authorization_prompt_message='Complete Gmail consent in your browser.')
+            access_type='offline',prompt='consent',login_hint=mailbox['address'],authorization_prompt_message='Bitte den Gmail-Lesezugriff im Browser bestätigen.')
         if not credentials.refresh_token: raise AuthRequired('offline_consent_required')
         from .gmail import GmailClient
         GmailClient(credentials.token,mailbox['address'])

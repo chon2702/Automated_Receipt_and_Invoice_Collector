@@ -5,8 +5,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import uuid
-from goco.models import StoredDocument, CollectionOutcome, MAX_BYTES, utcnow
+from goco.models import StoredDocument, CollectionOutcome, MAX_BYTES, parse_month, utcnow
 from goco.models.documents.validation import validate_content, metadata_valid, confined, expectation_matches
 from goco.models.accounts.config import slug
 
@@ -78,6 +79,13 @@ class DocumentStore:
         # Sidecars are authoritative, including after an interrupted index update.
         return read_documents(self.root)
 
+    def document_for_source(self, method, origin_id):
+        """The stored document that already has this exact source, if any."""
+        for doc in self.documents():
+            if any(s.get('method') == method and s.get('origin_id') == origin_id for s in doc.sources):
+                return doc
+        return None
+
     def ingest(self, candidate):
         slug(candidate.account_id,'account_id');slug(candidate.vendor_id,'vendor_id')
         extension=Path(candidate.original_filename).suffix.lower()
@@ -98,21 +106,60 @@ class DocumentStore:
         conflict=bool(invoice_id and any(d.account_id==candidate.account_id and d.document_type==candidate.document_type and d.metadata.get('invoice_id')==invoice_id for d in existing))
         ident=str(uuid.uuid4())
         month=metadata['issue_date'][:7] if metadata.get('issue_date') else 'unknown'
-        parent=self.root/'documents'/candidate.vendor_id/candidate.account_id/month
+        company_root = self.root / 'documents' / candidate.vendor_id
+        service_folder = 'nicht-zugeordnet' if candidate.service_unassigned else candidate.account_id
+        parent = company_root / service_folder / month
         if not parent.resolve().is_relative_to(self.root): raise ValueError('unsafe_document_path')
         parent.mkdir(parents=True,exist_ok=True)
         final=parent/ident;stage=parent/('.stage-'+ident);stage.mkdir()
         original_path=(final/('original'+extension)).relative_to(self.root).as_posix()
         doc=StoredDocument(ident,candidate.account_id,candidate.vendor_id,candidate.document_type,digest,len(candidate.content),original_path,
             Path(candidate.original_filename.replace('\\','/')).name,metadata,[asdict(candidate.source)],candidate.owner_id,
-            [candidate.expectation_id] if candidate.expectation_id else [],conflict=conflict)
+            [candidate.expectation_id] if candidate.expectation_id else [],conflict=conflict,service_unassigned=candidate.service_unassigned)
         with (stage/('original'+extension)).open('xb') as stream:
             stream.write(candidate.content);stream.flush();os.fsync(stream.fileno())
         atomic_json(stage/'metadata.json',asdict(doc))
         publish_directory(stage,final)
         self.index.upsert(doc)
-        needs_review=conflict or not metadata.get('verified') or candidate.document_type=='unknown'
-        return CollectionOutcome(candidate.account_id,'review_required' if needs_review else 'saved','business_key_conflict' if conflict else ('metadata_unverified' if needs_review else 'original_saved'),ident)
+        needs_review=conflict or candidate.service_unassigned or not metadata.get('verified') or candidate.document_type=='unknown'
+        return CollectionOutcome(candidate.account_id,'review_required' if needs_review else 'saved','business_key_conflict' if conflict else ('service_unassigned' if candidate.service_unassigned else ('metadata_unverified' if needs_review else 'original_saved')),ident)
+
+    def export_month(self, month, document_ids):
+        """Publish original bytes for this collection month, including prior duplicates.
+
+        These output copies carry no metadata sidecars and create no additional
+        document records. The authoritative archive remains readable at its old paths.
+        Each file is atomically replaced, so a failed copy can be retried safely.
+        """
+        parse_month(month, 'UTC')
+        selected = set(document_ids)
+        failures = []
+        for doc in self.documents():
+            if doc.document_id not in selected:
+                continue
+            temporary = None
+            try:
+                original = confined(self.root, doc.original_path)
+                stem = re.sub(r'[^A-Za-z0-9._ -]', '_', Path(doc.original_filename).stem)[:40].strip(' .') or 'Beleg'
+                filename = stem + '-' + doc.document_id + original.suffix
+                service = 'nicht-zugeordnet' if doc.service_unassigned else doc.account_id
+                relative = Path(month) / doc.vendor_id / service / filename
+                destination = confined(self.root, relative.as_posix())
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest() == doc.sha256:
+                    continue
+                temporary = destination.parent / ('.' + uuid.uuid4().hex + '.tmp')
+                with original.open('rb') as source, temporary.open('xb') as target:
+                    shutil.copyfileobj(source, target)
+                    target.flush()
+                    os.fsync(target.fileno())
+                os.replace(temporary, destination)
+            except (OSError, ValueError):
+                failures.append((doc.account_id, doc.document_id))
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+        return failures
 
     def verify(self, document_id, update, expectation=None):
         docs=self.documents()

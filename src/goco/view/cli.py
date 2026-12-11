@@ -14,6 +14,11 @@ from ..controller.commands import (
 from ..models import DOCUMENT_TYPES
 
 
+def _store_name():
+    from ..models.integrations.mail.auth import store_name
+    return store_name()
+
+
 def safe_text(value):
     return ''.join(char if char.isprintable() else '?' for char in str(value))
 
@@ -86,18 +91,21 @@ def _document_fields(args):
 
 def _parser():
     parser = argparse.ArgumentParser(prog='goco', description='Collect original invoices from Gmail, AWS, Azure, Google Ads, or manual files.')
+    from goco.build_info import version_label
+    parser.add_argument('--version', action='version', version=version_label())
     parser.add_argument('--config', required=True, help='Path to company configuration JSON')
     sub = parser.add_subparsers(dest='command', required=True)
     config = sub.add_parser('config').add_subparsers(dest='action', required=True)
     config.add_parser('validate').set_defaults(
         build=lambda args: ValidateConfig(), render=lambda data, args: print('Configuration valid'),
     )
+    sub.add_parser('start', help='Interactive German start for the manager Gmail test').set_defaults(interactive=True)
     sub.add_parser('list-services').set_defaults(build=lambda args: ListServices(), render=_render_services)
     login = sub.add_parser('auth').add_subparsers(dest='action', required=True).add_parser('login')
     login.add_argument('--mailbox', required=True)
     login.set_defaults(
         build=lambda args: Login(args.mailbox),
-        render=lambda data, args: print('Gmail consent saved in Windows credential storage'),
+        render=lambda data, args: print('Gmail consent saved in ' + _store_name()),
     )
     collect = sub.add_parser('collect')
     collect.add_argument('--month', required=True)
@@ -154,6 +162,9 @@ def main(argv=None):
         args = _parser().parse_args(values)
     except SystemExit as error:
         return int(error.code)
+    if getattr(args, 'interactive', False):
+        from .interactive import run
+        return run(args.config)
     try:
         command = args.build(args)
     except ValueError as error:

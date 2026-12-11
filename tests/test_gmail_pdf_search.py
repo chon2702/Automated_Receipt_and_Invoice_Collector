@@ -335,8 +335,10 @@ def test_selected_account_query_uses_its_names_but_detects_ambiguity_with_all(co
     client = FakeGmail([AMBIGUOUS, ANTHROPIC])
     runner, store = scenario_runner(config_file, client, link_account=False)
     summary = runner.collect(CollectRequest('2026-10', ('voiceflow',)))
-    query, = client.queries
-    assert '"Voiceflow"' in query and 'Webflow' not in query and 'Claude' not in query
+    attachment_query, link_query = client.queries
+    assert 'has:attachment' in attachment_query and 'has:attachment' not in link_query
+    for query in client.queries:
+        assert '"Voiceflow"' in query and 'Webflow' not in query and 'Claude' not in query
     assert [(o['account_id'], o['reason']) for o in summary.outcomes] == [('voiceflow', 'ambiguous_vendor')]
     assert client.downloads == [] and store.documents() == []
 

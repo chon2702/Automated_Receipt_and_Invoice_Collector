@@ -9,17 +9,32 @@ from goco.models import RunSummary, CollectionOutcome, DocumentCandidate, Source
 from goco.models.integrations.mail.auth import AuthRequired, make_client
 from goco.models.integrations.mail.gmail import TransportError
 from goco.models.integrations.mail.mime import attachment_source, normalize_message
-from goco.models.integrations.mail.search import build_candidate, decide_attachments, search_names, search_queries
+from goco.models.integrations.download import LinkFetcher, LinkFetchError
+from goco.models.integrations.mail.search import (build_candidate, build_link_candidate, decide_attachments,
+                                                  decide_links, is_pdf, link_search_queries, link_source,
+                                                  pattern_search_names, search_names, search_queries)
+from goco.models.integrations.mail.pdf_classification import (
+    classify_candidate, company_search_names, pdf_decisions)
 from goco.models.integrations.vendors.rules import match_rules
 from goco.models.integrations.vendors import load_collectors
 from goco.models.persistence.storage import atomic_json
 
 
 class Runner:
-    def __init__(self, config, clients, store):
+    def __init__(self, config, clients, store, progress=None, fetcher=None):
         self.config = config
         self.clients = clients
         self.store = store
+        # Optional callback for interactive views: progress(mailbox_id, messages_checked).
+        self.progress = progress or (lambda mailbox_id, messages_checked: None)
+        # Downloader for document links in mails; created on first real download only.
+        self._fetcher = fetcher
+
+    @property
+    def fetcher(self):
+        if self._fetcher is None:
+            self._fetcher = LinkFetcher()
+        return self._fetcher
 
     def collect(self, request):
         window = parse_month(request.month, self.config.timezone)
@@ -91,8 +106,69 @@ class Runner:
                 coverage.extend(coverage_record(a, False) for a in group)
                 continue
 
+            def collect_links(message, report_missing=True):
+                for item in decide_links(message, name_accounts):
+                    targets = [account_id for account_id in item.account_ids if account_id in usable_names]
+                    if not targets:
+                        continue
+                    message_ref = source(mailbox_id, message.message_id)
+                    if item.reason in ('ambiguous_vendor', 'ambiguous_document_link'):
+                        for account_id in targets if item.reason == 'ambiguous_vendor' else targets[:1]:
+                            record(account_id, 'review_required', item.reason, source_ref=message_ref)
+                            success[account_id] = False
+                        continue
+                    account_id = targets[0]
+                    if item.reason == 'no_document_link':
+                        if report_missing:
+                            record(account_id, 'skipped', 'no_document_link')
+                        continue
+                    link_ref = link_source(mailbox_id, message, item.links[0])
+                    # A link that was saved before is not called again: it may have expired by now.
+                    existing = self.store.document_for_source(link_ref.method, link_ref.origin_id)
+                    if existing is not None:
+                        record(account_id, 'duplicate', 'already_present', existing.document_id)
+                        continue
+                    if request.dry_run:
+                        # Links are recognized, but their targets are never called in a dry run.
+                        record(account_id, 'review_required', 'dry_run_potential_link_' + (item.document_type or 'unclear'))
+                        continue
+                    try:
+                        fetched = self.fetcher.fetch(item.links[0].url, self.config.max_bytes)
+                    except LinkFetchError as error:
+                        record(account_id, 'review_required', error.reason, source_ref=link_ref)
+                        success[account_id] = False
+                        continue
+                    candidate = build_link_candidate(item, accounts[account_id], fetched, link_ref)
+                    candidate, pdf_decision = classify_candidate(candidate, message, name_accounts)
+                    if candidate.account_id not in usable_names:
+                        continue
+                    if pdf_decision.reason != 'matched':
+                        record(account_id, 'review_required', pdf_decision.reason, source_ref=link_ref)
+                        success[account_id] = False
+                        continue
+                    try:
+                        outcome = asdict(self.store.ingest(candidate))
+                    except ValueError:
+                        record(account_id, 'review_required', 'invalid_document', source_ref=link_ref)
+                        success[account_id] = False
+                        continue
+                    if candidate.document_type == 'unknown' and outcome['outcome'] == 'review_required':
+                        outcome['reason'] = 'document_type_unclear'  # the PDF is kept: the link may expire
+                        success[account_id] = False
+                    outcomes.append(outcome)
+
             def collect_named(message, client):
-                for item in decide_attachments(message, name_accounts):
+                attachment_decisions = decide_attachments(message, name_accounts)
+                fetch_attachment = client.get_attachment
+                if not request.dry_run:
+                    attachment_decisions, fetch_attachment = pdf_decisions(
+                        message, name_accounts, attachment_decisions, client.get_attachment, self.config.max_bytes, usable_names)
+                # Mails whose PDFs are not invoices may still link to one; mails with an
+                # invoice PDF are handled by the attachment path alone.
+                if not any(item.reason != 'no_invoice_feature' for item in attachment_decisions):
+                    # A skipped PDF is already reported; then a missing link is not reported again.
+                    collect_links(message, report_missing=not any(is_pdf(part) for part in message.attachments))
+                for item in attachment_decisions:
                     targets = [account_id for account_id in item.account_ids if account_id in usable_names]
                     if not targets:
                         continue
@@ -103,8 +179,8 @@ class Runner:
                             success[account_id] = False
                         continue
                     account_id = targets[0]
-                    if item.reason == 'document_type_unclear':
-                        record(account_id, 'review_required', 'document_type_unclear', source_ref=attachment_ref)
+                    if item.reason in ('document_type_unclear', 'invalid_message_or_attachment'):
+                        record(account_id, 'review_required', item.reason, source_ref=attachment_ref)
                         success[account_id] = False
                         continue
                     if item.reason == 'no_invoice_feature':
@@ -115,7 +191,7 @@ class Runner:
                         continue
                     try:
                         candidate = build_candidate(message, item, accounts[account_id], mailbox_id,
-                                                    client.get_attachment, self.config.max_bytes)
+                                                    fetch_attachment, self.config.max_bytes)
                     except ValueError:
                         record(account_id, 'review_required', 'invalid_message_or_attachment', source_ref=attachment_ref)
                         success[account_id] = False
@@ -144,11 +220,19 @@ class Runner:
                 if usable_names:
                     names = [name for account in group if account['id'] in usable_names
                              for name in search_names(account)]
-                    queries.extend(search_queries(window.start_epoch, elapsed_end, names))
+                    # File name patterns may name a vendor differently ("PRM GmbH"); their
+                    # names widen only the PDF preselection, the local check stays authoritative.
+                    pattern_names = pattern_search_names([a for a in group if a['id'] in usable_names])
+                    queries.extend(search_queries(window.start_epoch, elapsed_end, names + pattern_names + company_search_names([a for a in name_accounts if a['id'] in usable_names])))
+                    # Invoice mails without PDF attachment; hits of both families are merged below.
+                    queries.extend(link_search_queries(window.start_epoch, elapsed_end, names))
+                    if any(a.get('company_only') and a['id'] in usable_names for a in name_accounts):
+                        queries.append(f'after:{window.start_epoch - 1} before:{elapsed_end} has:attachment filename:pdf')
                 # Name search needs attachment names and message text even in a dry run;
                 # attachment contents are still never downloaded or decoded then.
                 metadata_only = request.dry_run and not usable_names
                 seen_messages = set()
+                self.progress(mailbox_id, 0)
                 for query in queries:
                     token, seen_tokens = None, set()
                     while True:
@@ -159,6 +243,7 @@ class Runner:
                             if ident in seen_messages:
                                 continue
                             seen_messages.add(ident)
+                            self.progress(mailbox_id, len(seen_messages))
                             message_source = source(mailbox_id, ident)
                             try:
                                 message = normalize_message(client.get_message(ident, metadata_only=metadata_only))
@@ -260,6 +345,13 @@ class Runner:
             except KeyboardInterrupt:
                 interrupted = True
                 record(account_id, 'failed', 'interrupted')
+        if not request.dry_run:
+            document_ids = {item['document_id'] for item in outcomes if item.get('document_id')}
+            for account_id, document_id in self.store.export_month(request.month, document_ids):
+                record(account_id, 'failed', 'monthly_output_failed', document_id)
+                for item in coverage:
+                    if item['account_id'] == account_id:
+                        item['success'] = False
         summary = RunSummary(str(uuid.uuid4()), started, utcnow(), outcomes, coverage, interrupted,
                              account_ids=list(request.account_ids))
         if not request.dry_run:

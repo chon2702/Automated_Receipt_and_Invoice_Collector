@@ -43,7 +43,8 @@ def test_rerun_and_dry_run_no_mutation(config_file):
     store=DocumentStore(cfg.storage_root,Index(cfg.state_dir/'index.sqlite3'))
     class FilteredClient(Client):
         def list_messages(self, query, page_token=None):
-            assert 'has:attachment filename:pdf' in query and '"Example Vendor"' in query
+            # PDF attachments, or invoice words for mails that only carry a document link.
+            assert ('has:attachment filename:pdf' in query or ' invoice ' in query) and '"Example Vendor"' in query
             return super().list_messages(query, page_token)
 
     runner=Runner(cfg,{'mail':FilteredClient()},store)

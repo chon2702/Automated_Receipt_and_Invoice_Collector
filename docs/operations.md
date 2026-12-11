@@ -45,7 +45,7 @@ This is a fragment, not a complete config. Gmail accounts find invoice PDFs by `
 1. Company administrator registers an internal installed/desktop OAuth client in an approved Google Cloud project, enables Gmail API and configures allowed users/consent according to company policy. External/testing registrations can have different token lifetimes; confirm before scheduling anything.
 2. Keep the downloaded desktop client JSON outside shared document storage and outside version control; reference its path in the mailbox config. Do not paste tokens or client secrets into chat.
 3. Validate configuration, then run `goco --config private/config.json auth login --mailbox billing-mail` using the local `.venv` executable. The command opens normal browser consent and verifies the actual Gmail profile against the configured address.
-4. Refresh credentials stay in Windows Credential Manager under service `goco-autoinvoices` and the configured `secret_ref`. There is no file-token fallback. Each mailbox uses a distinct reference. Do not reuse references for different users.
+4. Refresh credentials stay in Windows Credential Manager (on a Mac: the login Keychain) under service `goco-autoinvoices` and the configured `secret_ref`. There is no file-token fallback. Each mailbox uses a distinct reference. Do not reuse references for different users.
 
 The scope is `gmail.readonly`; it reads the authorized mailbox, not just selected messages. No domain-wide delegation. The program never marks messages read, moves/deletes messages or sends mail. An expired/revoked login produces `auth_required`. Repeat explicit login when consent or permissions need repair. To revoke access, use the Google account's connected-app controls and remove the matching Windows credential entry; the tool does not revoke grants automatically.
 
@@ -73,7 +73,7 @@ goco --config private/config.json import C:\Invoices\invoice.pdf --account examp
 
 Exactly one collect selector is required (`--all`, `--service`, `--owner`, `--account`). Selected month is message receipt time in the configured timezone. November-issued invoices for October service may arrive in November; scan both months when applicable. Reruns rescan and deduplicate.
 
-For link-notice rules, dry run retrieves message metadata only and shows potential message-level matches. For name-searched accounts it also reads message structure and text and reports the per-PDF decision; attachment contents are never downloaded. It does not create data/state, refresh tokens or save run reports. If the access token is expired, log in outside dry run first.
+For link-notice rules, dry run retrieves message metadata only and shows potential message-level matches. For name-searched accounts it also reads message structure and text and reports the per-PDF decision; attachment contents are never downloaded. Document links in mails without PDF are recognized but never called. It does not create data/state, refresh tokens or save run reports. If the access token is expired, log in outside dry run first.
 
 PDF/XML originals are preserved unchanged. File content has basic type/security checks, not full invoice authenticity or accounting validation. Maximum file size is 25 MiB and can be lowered by configuration. `.eml` can be manually preserved only with `--type unknown`; the message does not become an invoice or automatically extract its attachments. Import an actual attachment separately when needed.
 
@@ -87,7 +87,7 @@ goco --config private/config.json document verify --id DOCUMENT-UUID --type invo
 
 Add `--issue-date`, `--invoice-id`, paired `--amount`/`--currency`, or `--expectation ID` if known. Verification updates the sidecar with before/after metadata and reviewer label, retaining original bytes. Account ownership cannot be reassigned. Business-key or type-change duplicate conflicts return review-required; inspect records rather than deleting originals. An initial conflict version remains excluded from automatic satisfaction until resolved by a later supported workflow; release 1 does not silently choose a corrected invoice version.
 
-For link-only, ambiguous or invalid messages, collection prints a safe `review_id`. Open `review/<review_id>.json` in the private storage root to find the mailbox/message/attachment IDs and locate the source in Gmail. These identifiers are kept out of routine collection logs and exported run summaries. Restrict review records to the same authorized staff as original documents.
+For link-only, ambiguous or invalid messages, collection prints a safe `review_id`. Open `review/<review_id>.json` in the private storage root to find the mailbox/message/attachment IDs and locate the source in Gmail. For document links the record has `link_id` and a redacted `link` instead of an attachment ID; the full link, which may contain an access token, is only in the Gmail message. These identifiers are kept out of routine collection logs and exported run summaries. Restrict review records to the same authorized staff as original documents.
 
 Configure explicit obligations rather than monthly guesses:
 

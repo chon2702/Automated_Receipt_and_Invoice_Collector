@@ -7,6 +7,7 @@ from email.parser import BytesParser
 from pathlib import Path
 from goco.models import DocumentCandidate,SourceRef,InvoiceMetadata,MAX_BYTES
 from goco.models.integrations.mail.gmail import decode_data
+from goco.models.integrations.mail.links import extract_links
 
 
 @dataclass(frozen=True)
@@ -19,12 +20,13 @@ class MailMessage:
     attachments: tuple[dict,...]
     sender_header: str = ''
     body_text: str = ''
+    links: tuple = ()  # MailLink entries from the HTML and plain-text bodies
 
 
 MAX_BODY_TEXT = 256 * 1024
 
 
-def _part_text(part):
+def _part_raw(part):
     data = part.get('body', {}).get('data')
     if not isinstance(data, str):
         return ''
@@ -32,7 +34,11 @@ def _part_text(part):
         raw = decode_data(data, MAX_BODY_TEXT)
     except ValueError:
         return ''
-    text = raw.decode('utf-8', errors='replace')
+    return raw.decode('utf-8', errors='replace')
+
+
+def _part_text(part):
+    text = _part_raw(part)
     if part.get('mimeType', '').casefold() == 'text/html':
         text = html.unescape(re.sub(r'(?is)<(script|style)\b.*?</\1>|<[^>]+>', ' ', text))
     return text
@@ -55,10 +61,12 @@ def normalize_message(raw):
     walk(payload)
     # Prefer the plain-text alternative; only message text parts are decoded, never attachments.
     body=' '.join(_part_text(part) for part in (texts['text/plain'] or texts['text/html']))[:MAX_BODY_TEXT]
+    # Links come from both alternatives: HTML anchors carry the link text, plain text the bare URL.
+    links=extract_links([_part_raw(part) for part in texts['text/html']], [_part_raw(part) for part in texts['text/plain']])
     try: received=int(raw['internalDate'])/1000
     except (KeyError,ValueError,TypeError): raise ValueError('missing_received_timestamp') from None
     return MailMessage(raw['id'],received,addresses(['from']),addresses(['to','cc','delivered-to']),
-        ' '.join(headers.get('subject',[])),tuple(attachments),' '.join(headers.get('from',[])),body)
+        ' '.join(headers.get('subject',[])),tuple(attachments),' '.join(headers.get('from',[])),body,links)
 
 
 def attachment_content(message, part, fetch_attachment, maximum=MAX_BYTES):

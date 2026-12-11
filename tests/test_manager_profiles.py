@@ -1,0 +1,157 @@
+import io
+import json
+from pathlib import Path
+from datetime import date
+
+import pytest
+from goco.models.accounts.config import load_config
+from goco.models.accounts.profiles import add_mailbox, needs_setup, prepare_profile, remove_mailbox
+
+TEMPLATE = Path(__file__).resolve().parents[1] / 'config' / 'manager.example.json'
+
+@pytest.fixture
+def profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path / 'home'))
+    template = tmp_path / 'package' / 'Konfiguration' / 'config.json'
+    template.parent.mkdir(parents=True)
+    template.write_bytes(TEMPLATE.read_bytes())
+    return template, tmp_path / 'profile'
+
+def test_setup_survives_restart_and_a_different_package_location(profile, tmp_path):
+    template, root = profile
+    saved = prepare_profile(template, root)
+    assert needs_setup(saved)
+    add_mailbox(saved, 'First.Manager@gmail.com')
+    assert not needs_setup(saved)
+    second_package = tmp_path / 'new-version' / 'config.json'
+    second_package.parent.mkdir()
+    second_package.write_bytes(template.read_bytes())
+    assert prepare_profile(second_package, root) == saved
+    config = load_config(saved)
+    assert config.mailboxes[0]['address'] == 'first.manager@gmail.com'
+    assert len(config.accounts) == 53
+    assert config.storage_root == Path.home() / 'Documents' / 'goco_invoice_collector' / 'Belege'
+    assert json.loads(template.read_text())['mailboxes'][0]['address'] == 'manager@example.test'
+
+def test_additional_mailbox_has_all_services_and_separate_identity(profile):
+    template, root = profile
+    saved = prepare_profile(template, root)
+    add_mailbox(saved, 'first@gmail.com')
+    add_mailbox(saved, 'second@gmail.com')
+    config = load_config(saved)
+    assert len(config.accounts) == 106
+    assert len({box['secret_ref'] for box in config.mailboxes}) == 2
+    assert len({a['id'] for a in config.accounts}) == 106
+    for box in config.mailboxes:
+        family = [a for a in config.accounts if a['mailbox_id'] == box['id']]
+        assert len(family) == 53
+        assert len({a['owner_id'] for a in family}) == 1
+    assert len({a['owner_id'] for a in config.accounts}) == 2
+    prepare_profile(template, root)
+    assert len(load_config(saved).accounts) == 106
+    assert 'refresh_token' not in saved.read_text()
+
+def test_updates_add_new_services_to_every_mailbox(profile):
+    template, root = profile
+    saved = prepare_profile(template, root)
+    add_mailbox(saved, 'first@gmail.com')
+    add_mailbox(saved, 'second@gmail.com')
+    data = json.loads(template.read_text())
+    data['accounts'].append(dict(id='new-vendor', vendor_id='new-vendor', product='New Vendor'))
+    template.write_text(json.dumps(data))
+    prepare_profile(template, root)
+    config = load_config(saved)
+    assert len(config.accounts) == 108
+    assert len([a for a in config.accounts if a['product'] == 'New Vendor']) == 2
+
+@pytest.mark.parametrize('address', ['bad', 'user@', 'manager@example.test'])
+def test_bad_address_does_not_change_config(profile, address):
+    template, root = profile
+    saved = prepare_profile(template, root)
+    before = saved.read_bytes()
+    with pytest.raises(ValueError):
+        add_mailbox(saved, address)
+    assert saved.read_bytes() == before
+
+def test_duplicate_address_rejected_without_changes(profile):
+    template, root = profile
+    saved = prepare_profile(template, root)
+    add_mailbox(saved, 'first@gmail.com')
+    before = saved.read_bytes()
+    with pytest.raises(ValueError, match='bereits'):
+        add_mailbox(saved, 'FIRST@gmail.com')
+    assert saved.read_bytes() == before
+
+def test_removing_mailbox_keeps_other_mailbox_and_saved_files(profile):
+    template, root = profile
+    saved = prepare_profile(template, root)
+    add_mailbox(saved, 'first@gmail.com')
+    add_mailbox(saved, 'second@gmail.com')
+    config = load_config(saved)
+    config.storage_root.mkdir(parents=True)
+    document = config.storage_root / 'existing.pdf'
+    document.write_bytes(b'original')
+    remove_mailbox(saved, config.mailboxes[0]['id'])
+    current = load_config(saved)
+    assert [box['address'] for box in current.mailboxes] == ['second@gmail.com']
+    assert len(current.accounts) == 53
+    assert document.read_bytes() == b'original'
+    with pytest.raises(ValueError, match='letzte'):
+        remove_mailbox(saved, current.mailboxes[0]['id'])
+
+def test_first_run_prompts_once_and_second_run_reuses_address(profile, monkeypatch):
+    from goco.view import interactive
+    template, root = profile
+    original = prepare_profile
+    monkeypatch.setattr(interactive, 'prepare_manager_profile', lambda path: original(path, root))
+    entries = iter(['first@gmail.com'])
+    monkeypatch.setattr('builtins.input', lambda prompt: next(entries))
+    output = io.StringIO()
+    assert interactive.run(template, keys=lambda: 'esc', out=output, today=date(2026,12,10)) == 0
+    assert 'Einmalige Einrichtung' in output.getvalue()
+    monkeypatch.setattr('builtins.input', lambda prompt: pytest.fail('A saved mailbox must not be requested again'))
+    output = io.StringIO()
+    assert interactive.run(template, keys=lambda: 'esc', out=output, today=date(2026,12,10)) == 0
+    assert 'first@gmail.com' in output.getvalue()
+    assert 'Einmalige Einrichtung' not in output.getvalue()
+
+def test_oauth_client_copied_separately_and_not_overwritten(profile):
+    template, root = profile
+    client = template.parent / 'oauth-client.json'
+    client.write_text(json.dumps({'installed': {'client_id': 'example', 'client_secret': 'example'}}))
+    saved = prepare_profile(template, root)
+    assert (root / 'oauth-client.json').is_file()
+    assert 'client_secret' not in saved.read_text()
+    before = (root / 'oauth-client.json').read_bytes()
+    client.write_text(json.dumps({'installed': {'client_id': 'another'}}))
+    prepare_profile(template, root)
+    assert (root / 'oauth-client.json').read_bytes() == before
+
+
+def test_readding_an_address_reuses_document_and_credential_identity(profile):
+    template, root = profile
+    saved = prepare_profile(template, root)
+    add_mailbox(saved, 'first@gmail.com')
+    original = load_config(saved)
+    add_mailbox(saved, 'second@gmail.com')
+    remove_mailbox(saved, original.mailboxes[0]['id'])
+    add_mailbox(saved, 'first@gmail.com')
+    current = load_config(saved)
+    box = next(box for box in current.mailboxes if box['address'] == 'first@gmail.com')
+    assert box['id'] == original.mailboxes[0]['id']
+    assert box['secret_ref'] == original.mailboxes[0]['secret_ref']
+    assert {a['id'] for a in current.accounts if a['mailbox_id'] == box['id']} == {a['id'] for a in original.accounts}
+
+
+def test_interactive_menu_adds_another_mailbox(profile, monkeypatch):
+    from goco.view import interactive
+    template, root = profile
+    saved = prepare_profile(template, root)
+    add_mailbox(saved, 'first@gmail.com')
+    monkeypatch.setattr(interactive, 'prepare_manager_profile', lambda path: saved)
+    monkeypatch.setattr('builtins.input', lambda prompt: 'second@gmail.com')
+    sequence = iter(['down', 'down', 'down', 'enter', 'enter', ('number', 3), 'esc'])
+    output = io.StringIO()
+    assert interactive.run(template, keys=lambda: next(sequence), out=output, today=date(2026,12,10)) == 0
+    assert {box['address'] for box in load_config(saved).mailboxes} == {'first@gmail.com', 'second@gmail.com'}
+    assert 'E-Mail-Konten verwalten' in output.getvalue()

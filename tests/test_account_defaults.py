@@ -97,17 +97,17 @@ def test_invalid_defaults_and_unresolved_accounts_are_rejected(config_file, defa
         load_config(config_file)
 
 
-def test_manager_template_validates_with_21_compact_vendors(tmp_path):
+def test_manager_template_validates_with_company_fallbacks(tmp_path):
     from goco.models.accounts.config import load_config
     raw = json.loads(TEMPLATE.read_text(encoding='utf-8'))
     assert set(raw['account_defaults']) == {'owner_id', 'collection', 'mailbox_id'}
     assert len(raw['owners']) == 1 and len(raw['mailboxes']) == 1 and raw['rules'] == []
-    assert all(set(account) <= {'id', 'vendor_id', 'product', 'search_aliases'} for account in raw['accounts'])
+    assert all(set(account) <= {'id', 'vendor_id', 'product', 'search_aliases', 'company_names', 'company_only'} for account in raw['accounts'])
     copy = tmp_path / 'private' / 'va.json'
     copy.parent.mkdir()
     copy.write_text(TEMPLATE.read_text(encoding='utf-8'), encoding='utf-8')
     config = load_config(copy)
-    assert len(config.accounts) == 21
+    assert len(config.accounts) == 53
     assert {(a['owner_id'], a['collection'], a['mailbox_id']) for a in config.accounts} == {
         ('manager', 'gmail', 'manager-gmail')}
     assert config.storage_root == copy.parent / 'manager' / 'documents'

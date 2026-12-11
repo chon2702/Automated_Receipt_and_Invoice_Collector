@@ -1,0 +1,66 @@
+{
+  "channel": "https://conda.anaconda.org/conda-forge",
+  "note": "macOS arm64 CPython runtime for the portable package (Apple silicon). Binaries are unpacked unchanged so their code signatures stay valid. Left out: tk and conda tzdata (zone data comes from the tzdata wheel), ncurses and readline (only for the interactive interpreter and curses; their conda builds reference absolute build paths).",
+  "packages": [
+    {
+      "name": "bzip2",
+      "fn": "bzip2-1.0.8-h4e30115_10.conda",
+      "subdir": "osx-arm64",
+      "sha256": "8ec22f0ba25cbfc2e64d70cf29459eccd7ffdf6436f6a6ff15bbfef799f7d4f6"
+    },
+    {
+      "name": "ca-certificates",
+      "fn": "ca-certificates-2026.11.20-h4c7d964_0.conda",
+      "subdir": "noarch",
+      "sha256": "9e92b9ee484d3042c22db7d6b731f57e821c96f793c05531b37fd714c6041d48"
+    },
+    {
+      "name": "libexpat",
+      "fn": "libexpat-2.9.0-h6111c0a_0.conda",
+      "subdir": "osx-arm64",
+      "sha256": "b155c524118f751ad8b1c823397bab8b7f715f7e3ca10479925867a7e23e7e9d"
+    },
+    {
+      "name": "libffi",
+      "fn": "libffi-3.7.0-h47dc5ef_1.conda",
+      "subdir": "osx-arm64",
+      "sha256": "2783389a7b9dda04c62cc54c6bbeb03dd3cef24b3fc642715d02a3fa19464a9a"
+    },
+    {
+      "name": "liblzma",
+      "fn": "liblzma-5.8.3-h8088a28_1.conda",
+      "subdir": "osx-arm64",
+      "sha256": "23d0630046a3e8b164d8f80f2b74ed2605af2e7050ab9913018056402fae4311"
+    },
+    {
+      "name": "libpython",
+      "fn": "libpython-3.12.16-h0677fcb_0_cpython.conda",
+      "subdir": "osx-arm64",
+      "sha256": "8a80694471620730a260bfb158714c9f109945661450c1661f01df0648ed02c3"
+    },
+    {
+      "name": "libsqlite",
+      "fn": "libsqlite-3.54.1-h34a968b_101.conda",
+      "subdir": "osx-arm64",
+      "sha256": "c49adf700ad17332b938ac627845a3fdc70a0810660d3ec3814de25b156fbf60"
+    },
+    {
+      "name": "libzlib",
+      "fn": "libzlib-1.3.2-h8088a28_3.conda",
+      "subdir": "osx-arm64",
+      "sha256": "a18fa5d5bac452401459f966cf0d872224e8080c4ff93c77e168d43ab42ef9d7"
+    },
+    {
+      "name": "openssl",
+      "fn": "openssl-3.6.5-h55eecbc_0.conda",
+      "subdir": "osx-arm64",
+      "sha256": "44fbc526456571a9fb8fa18157f6f269d4d4bd40eef20183a93b9c9296f94497"
+    },
+    {
+      "name": "python",
+      "fn": "python-3.12.16-hd05a0c4_0_cpython.conda",
+      "subdir": "osx-arm64",
+      "sha256": "23d06f02f64e6c768fce624cf369a92544a49e9cee29d3ee6762058474c912c2"
+    }
+  ]
+}

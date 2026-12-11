@@ -1,0 +1,42 @@
+goco invoice collector
+
+Einrichtung und erster Abruf
+1. ZIP vollständig entpacken und den Starter per Doppelklick öffnen.
+2. Beim ersten Start Ihre Gmail- oder Google-Workspace-Adresse eingeben.
+3. Den eigenen Desktop-OAuth-Client in Google Cloud erstellen und die Gmail API
+   aktivieren. Die heruntergeladene Datei als oauth-client.json im Ordner
+   Konfiguration neben config.json ablegen. Danach den Starter erneut öffnen.
+4. Monat mit Pfeiltasten und Enter wählen und Abruf starten bestätigen.
+5. Im Browser dieselbe Gmail-Adresse wählen und den Lesezugriff erlauben.
+
+Ihre Adresse wird gespeichert. Weitere Postfächer können Sie über
+E-Mail-Konten verwalten hinzufügen. Jedes Postfach wird einmal von seinem
+Inhaber über Google freigegeben. Ein Abruf durchsucht alle eingerichteten
+Postfächer für den gewählten Monat.
+
+Die Ausgabe liegt unter Dokumente/Documents > goco_invoice_collector > Belege,
+im gewählten Monatsordner, zum Beispiel 2026-10 für Oktober 2026.
+Darunter werden die PDFs nach Unternehmen und Dienst geordnet.
+Der tatsächliche Pfad wird vor jedem Abruf angezeigt. Belegordner öffnen zeigt
+die gespeicherten Dateien. Erneute Abrufe erkennen bereits gespeicherte PDFs.
+
+Die Einrichtung bleibt bei Updates im persönlichen Benutzerprofil erhalten.
+Neue Pakete in einen neuen Ordner entpacken und dort starten.
+Bitte keine lokale Konfiguration, OAuth-Datei, Anmeldung oder Belege weitergeben.
+
+Im Google-OAuth-Testmodus muss jede verwendete Adresse unter Test users
+eingetragen sein. Fehlt die OAuth-Datei, zeigt das Programm den erwarteten
+Speicherort. Eine unter Konfiguration abgelegte Datei wird beim nächsten
+Start in das persönliche Profil übernommen, wenn dort noch keine vorliegt.
+
+Der Katalog enthält 51 Dienste und zwei Firmenkonten für unklare Dienste.
+Ein Suchkonto bestätigt noch keinen erfolgreichen Portaldownload.
+Unklare Dienste werden beim erkannten Unternehmen gesammelt. Bildscans ohne
+Text benötigen noch OCR.
+
+Windows
+Starter: goco invoice.exe
+ZIP mit Rechtsklick > Alle extrahieren entpacken und einen kurzen Zielpfad wählen.
+Die Einrichtung liegt unter %LOCALAPPDATA%/goco_invoice_collector.
+Google-Anmeldungen liegen in der Windows-Anmeldeinformationsverwaltung.
+Bei einer Windows-Schutzmeldung die Herkunft des erhaltenen Pakets prüfen.

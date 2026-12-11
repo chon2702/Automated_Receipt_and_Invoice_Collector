@@ -1,0 +1,84 @@
+{
+  "channel": "https://conda.anaconda.org/conda-forge",
+  "note": "Windows CPython runtime for the portable package. Tk and conda tzdata are left out; zone data comes from the tzdata wheel.",
+  "packages": [
+    {
+      "name": "bzip2",
+      "fn": "bzip2-1.0.8-h0ad9c76_10.conda",
+      "subdir": "win-64",
+      "sha256": "04767466ee9227c9c57ab2c6503e0149177d34111c7418d2f420297acb1eb229"
+    },
+    {
+      "name": "ca-certificates",
+      "fn": "ca-certificates-2026.10.23-h4c7d964_0.conda",
+      "subdir": "noarch",
+      "sha256": "f1d280d2618de987204102090e83733089c092dc2dd45686fd3dcbe809034f6a"
+    },
+    {
+      "name": "libexpat",
+      "fn": "libexpat-2.9.0-hac47afa_0.conda",
+      "subdir": "win-64",
+      "sha256": "d4a8e5aac8999a90cd71aa6f9f5c40d8594ed2b89cd7f898f997767ecc6cd52d"
+    },
+    {
+      "name": "libffi",
+      "fn": "libffi-3.7.0-h3d046cb_1.conda",
+      "subdir": "win-64",
+      "sha256": "613e8077c5cca5df7fe84ade7d5050301bee3c6c4c450ffe61d34a349ab4f11c"
+    },
+    {
+      "name": "liblzma",
+      "fn": "liblzma-5.8.3-hfd05255_1.conda",
+      "subdir": "win-64",
+      "sha256": "d36c4a1e1f80fd08e18a407e03622ff2f34dfdd022da6488ad19603dea19e6d5"
+    },
+    {
+      "name": "libpython",
+      "fn": "libpython-3.12.16-hfb4101e_0_cpython.conda",
+      "subdir": "win-64",
+      "sha256": "dd208ae5026d15eb90763f6f41b26c502a52c66f77687fa7a8682b7ef33ffd5c"
+    },
+    {
+      "name": "libsqlite",
+      "fn": "libsqlite-3.54.1-hf5d6505_101.conda",
+      "subdir": "win-64",
+      "sha256": "1f7ddd7d9383cf6ab6ee5a3a84e07a679a8539edc0ddd05fe476ff08142bf742"
+    },
+    {
+      "name": "libzlib",
+      "fn": "libzlib-1.3.2-hfd05255_3.conda",
+      "subdir": "win-64",
+      "sha256": "0629c2cc0404d3bb29d6baa7b4ba62da80797015e86de050db81ea5a07050527"
+    },
+    {
+      "name": "openssl",
+      "fn": "openssl-3.6.5-hf411b9b_0.conda",
+      "subdir": "win-64",
+      "sha256": "bc44625e0c6d83f3e02b5f6adc01e0e3ca7001d3d94e24959591a57f5a011b9a"
+    },
+    {
+      "name": "python",
+      "fn": "python-3.12.16-hb12b558_0_cpython.conda",
+      "subdir": "win-64",
+      "sha256": "c51326f96259254d1f977d131b3bd9a366021f4c96cd3724e9c74ec56fc4983e"
+    },
+    {
+      "name": "ucrt",
+      "fn": "ucrt-10.0.26100.0-h57928b3_0.conda",
+      "subdir": "win-64",
+      "sha256": "3005729dce6f3d3f5ec91dfc49fc75a0095f9cd23bab49efb899657297ac91a5"
+    },
+    {
+      "name": "vc14_runtime",
+      "fn": "vc14_runtime-14.51.36247-h072b54c_43.conda",
+      "subdir": "win-64",
+      "sha256": "02e21ff2ff06c7e45e10b72953cb2b1739e8dad7a4a8a49c814897cfabefaada"
+    },
+    {
+      "name": "vcomp14",
+      "fn": "vcomp14-14.51.36247-h1c3f1cb_43.conda",
+      "subdir": "win-64",
+      "sha256": "159fe1bb304d6a8e82a0e4b71762c05325cff3d472e4a1d49465c9def61a785e"
+    }
+  ]
+}

@@ -17,6 +17,10 @@ From the project root:
 
     .\.venv\Scripts\python.exe packaging/build_release.py
 
+The command first checks that the manager template and README coverage section
+match the central vendor catalog. Regenerate stale outputs with
+`python packaging/generate_catalog.py`.
+
 The command
 
 - computes the build identity (see below), records the Git provenance and warns when release inputs differ
@@ -78,6 +82,8 @@ In a release it comes from `goco/_build_info.json`, in a checkout it reads `deve
 
 - Fixed ZIP timestamps (2000-01-01), sorted entries, deflate level 9, Unix modes for every entry.
 - Only modes 644 and 755. Mac executables, dylibs and the starter keep 755.
+  ZIP reading rejects special permission bits, device entries and explicit Unix
+  entries without supported permissions instead of silently normalizing them.
 - Mac symlinks (for example `runtime/bin/python3 -> python3.12`) stay symlinks. They must be relative,
   stay inside the package folder and point to a file or folder in the ZIP, also through a chain of
   symlinks. A symlink chain that returns to itself, a folder symlink that points to a folder containing
@@ -134,6 +140,8 @@ Every release build checks:
   until the runtime is refreshed; a test (`test_pinned_runtime_lock_matches_current_launcher_and_runtime_inputs`)
   fails as well,
 - that every text and command literal of `launcher.c` is present in the pinned launcher binary,
+- that each installed distribution has exactly one metadata record; duplicate
+  names, including case or punctuation variants, are rejected,
 - that every installed distribution has exactly the version in `requirements-lock.txt`, that the
   `pyproject.toml` dependencies are met and that every dependency of the installed packages is present for
   the target platform's environment markers,

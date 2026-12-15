@@ -213,8 +213,16 @@ def read_entries(path):
                 if info.filename in result:
                     raise ValueError('Duplicate ZIP entry: '+info.filename)
                 mode = info.external_attr >> 16
-                result[info.filename] = Entry(archive.read(info), mode & 0o777 or 0o644,
-                                             stat.S_ISLNK(mode))
+                permissions = stat.S_IMODE(mode)
+                file_type = stat.S_IFMT(mode)
+                # DOS-created ZIPs can omit Unix type/permissions. Explicit Unix
+                # metadata must be preserved and validated, including special bits.
+                if (file_type not in (0, stat.S_IFREG, stat.S_IFLNK)
+                        or permissions & 0o7000
+                        or (info.create_system == 3 and permissions not in ALLOWED_MODES)):
+                    raise ValueError(f'Unsupported ZIP type or permissions: {info.filename}')
+                result[info.filename] = Entry(archive.read(info), permissions or 0o644,
+                                             file_type == stat.S_IFLNK)
     except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError) as error:
         raise ValueError(f'{Path(path).name} is not a readable ZIP: {error}') from None
     return result

@@ -951,3 +951,24 @@ def test_backup_command_line_and_backup_used_as_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['build_release.py', '--cache', str(cache), '--backup-runtimes', str(backup)])
     with pytest.raises(SystemExit, match='not replaced'):
         build_release.main()
+
+
+def test_duplicate_distribution_metadata_is_rejected(tmp_path, monkeypatch):
+    runtime_root(tmp_path, monkeypatch, ['requests==2.34.2'], ['requests>=2'])
+    entries = windows_runtime(metadata('requests', '2.34.2'))
+    entries['runtime/Lib/site-packages/duplicate.dist-info/METADATA'] = next(iter(metadata('Requests', '2.34.2').values()))
+    with pytest.raises(ValueError, match='Duplicate distribution'):
+        build_release.check_runtime(entries, 'windows')
+
+
+@pytest.mark.parametrize('mode', [0o104755, 0o020644, 0o100000])
+def test_read_zip_rejects_special_rights_types_and_zero_permissions(tmp_path, mode):
+    import zipfile
+    path = tmp_path / 'unsupported.zip'
+    entry = zipfile.ZipInfo('Rechnungsabruf/file')
+    entry.create_system = 3
+    entry.external_attr = mode << 16
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr(entry, b'content')
+    with pytest.raises(ValueError, match='Unsupported ZIP'):
+        read_entries(path)

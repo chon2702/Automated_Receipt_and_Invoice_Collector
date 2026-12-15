@@ -16,6 +16,8 @@ import sys
 import tempfile
 import tomllib
 
+from generate_catalog import check as check_generated_catalog
+
 from release_common import (ROOT, ARTIFACTS, BUILD_ID, MANIFEST, PLATFORM_INPUTS, RELEASE_FILES, RELEASE_SCHEMA, Entry,
                             canonical_text, field, identity, inside, is_source_input, json_bytes,
                             load_json, manifest, platform_inputs, read_entries, sha256, verify_archive,
@@ -101,7 +103,10 @@ def check_runtime(entries, target):
             message = Parser().parsestr(entry.data.decode('utf-8'))
             if not message['Name'] or not message['Version']:
                 raise ValueError(f'{target}: {name} has no Name or Version')
-            installed[key(message['Name'])] = message['Version']
+            name_key = key(message['Name'])
+            if name_key in installed:
+                raise ValueError(f'{target}: Duplicate distribution metadata for {message["Name"]}')
+            installed[name_key] = message['Version']
             requires += [(message['Name'], line) for line in message.get_all('Requires-Dist') or []]
     pins = requirement_pins()
     for name, version in sorted(installed.items()):
@@ -478,6 +483,9 @@ def remove_leftovers(output):
             path.unlink()
 
 def build_release(output, cache):
+    if not check_generated_catalog(ROOT):
+        raise ValueError('Catalog outputs are stale. Run packaging/generate_catalog.py.')
+
     if not LOCK.is_file():
         raise ValueError('Run --refresh-runtimes once before building a release.')
     output.mkdir(parents=True, exist_ok=True)

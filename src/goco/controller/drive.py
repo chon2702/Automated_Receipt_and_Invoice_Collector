@@ -13,6 +13,8 @@ import json
 import re
 import uuid
 
+from goco.models import bank
+from goco.models.bank import STATEMENT_NAME
 from goco.models import CollectionOutcome, DocumentCandidate, InvoiceMetadata, RunSummary, SourceRef, utcnow
 from goco.models.documents import pdf_text
 from goco.models.documents.pdf_text import PdfAdmissionError
@@ -21,9 +23,11 @@ from goco.models.integrations.mail.auth import DRIVE_READONLY, CredentialStore, 
 from goco.models.integrations.mail.mime import MailMessage
 from goco.models.integrations.mail.pdf_classification import CLASSIFIER_VERSION, resolve_pdf
 from goco.models.integrations.mail.search import decide_attachments
-from goco.models.persistence.storage import atomic_json
+from goco.models.persistence.storage import atomic_bytes, atomic_json
 
 METHOD = 'google_drive'
+# Validated credit card statements, kept apart from the receipt archive (no service folder, no ZIP).
+STATEMENT_FOLDER = 'kartenabrechnungen'
 # Results that stay valid for an unchanged file and an unchanged service catalog.
 FINAL_REASONS = {'unrelated_pdf', 'no_invoice_feature', 'service_unrecognized', 'ambiguous_vendor',
                  'document_type_unclear', 'pdf_text_unavailable', 'pdf_encrypted_unsupported'}
@@ -72,6 +76,8 @@ class DriveCollector:
         self.mailbox = config.mailbox(mailbox_id)
         self.client = client
         self.state_path = config.state_dir / 'drive' / (mailbox_id + '.json')
+        self.statement_dir = store.root / STATEMENT_FOLDER
+        self.statements = []  # card statements found in this run, valid or not
 
     def _client(self):
         if self.client is None:
@@ -117,7 +123,8 @@ class DriveCollector:
         known_sources = {s.get('origin_id'): (doc.document_id, doc.account_id) for doc in self.store.documents()
                          for s in doc.sources if s.get('method') == METHOD}
         started, outcomes, files = utcnow(), [], client.pdf_files(folder_id)
-        stats = {'files': len(files), 'downloaded': 0, 'unchanged': 0, 'outside_period': 0, 'period_unknown': 0}
+        stats = {'files': len(files), 'downloaded': 0, 'unchanged': 0, 'outside_period': 0, 'period_unknown': 0,
+                 'statements': 0, 'statements_downloaded': 0}
 
         def record(account, kind, reason, document=None, source=None, details=None):
             outcome = CollectionOutcome(account, kind, reason, document, details=details)
@@ -136,6 +143,9 @@ class DriveCollector:
                 origin = f'{folder_id}:{file_id}:{version}'
                 source = SourceRef(METHOD, origin, mailbox_id=self.mailbox['id'], attachment_id=file_id)
                 details = {'filename': name, 'drive_folder_path': item['folder_path'], 'drive_file_id': file_id}
+                if STATEMENT_NAME.match(name):  # statements are never receipts; their period is in the content
+                    self._statement(client, item, version, state, stats)
+                    continue
                 if window is not None:
                     months = file_months(item, window, self.config.timezone)
                     if months == []:
@@ -182,6 +192,7 @@ class DriveCollector:
                                                'document_id': result.get('document_id')}
         state['checked_at'] = utcnow()
         atomic_json(self.state_path, state)
+        self._forget_statements(state)
         summary = RunSummary(str(uuid.uuid4()), started, utcnow(), outcomes, [],
                              account_ids=sorted({o['account_id'] for o in outcomes if o['account_id']}))
         raw = asdict(summary)
@@ -191,6 +202,47 @@ class DriveCollector:
             raw['source']['window'] = list(window)
         atomic_json(self.store.root / 'runs' / (summary.run_id + '.json'), raw)
         return summary, stats
+
+    def _statement(self, client, item, version, state, stats):
+        """Keep a validated card statement locally; an unchanged one is not downloaded again."""
+        file_id, name = item['id'], str(item.get('name') or '')
+        stats['statements'] += 1
+        known = state.setdefault('statements', {}).get(file_id)
+        same = known and known.get('version') == version
+        local = self.statement_dir / known['file'] if same and known.get('status') == 'valid' else None
+        if same and known.get('parser') == bank.PARSER_VERSION and (local is None or local.is_file()):
+            self.statements.append({**known, 'file_id': file_id, 'name': name, 'downloaded': False})
+            return
+        downloaded = not (local is not None and local.is_file())
+        try:  # a newer parser re-reads the kept copy instead of downloading again
+            content = client.download(file_id, self.config.max_bytes) if downloaded else local.read_bytes()
+        except (ValueError, DriveError) as error:
+            reason = str(error) if isinstance(error, DriveError) else 'invalid_document_size'
+            self.statements.append({'status': 'download_failed', 'reason': reason, 'file_id': file_id, 'name': name,
+                                    'downloaded': False})
+            return  # not remembered: retried next time
+        stats['statements_downloaded'] += downloaded
+        entry = {'version': version, 'parser': bank.PARSER_VERSION}
+        try:
+            statement = bank.parse_statement(content)
+        except bank.StatementError as error:
+            entry['status'] = str(error)
+        else:
+            filename = (f"Karte-{statement.card or 'unbekannt'}_{statement.start:%Y-%m-%d}_"
+                        f"{statement.end:%Y-%m-%d}_{statement.sha256[:8]}.pdf")
+            atomic_bytes(self.statement_dir / filename, content)
+            entry.update(status='valid', file=filename, sha256=statement.sha256, card=statement.card,
+                         start=statement.start.isoformat(), end=statement.end.isoformat())
+        state['statements'][file_id] = entry
+        self.statements.append({**entry, 'file_id': file_id, 'name': name, 'downloaded': downloaded})
+
+    def _forget_statements(self, state):
+        """Remove kept copies that no current statement refers to (e.g. renamed by a newer parser)."""
+        used = {e.get('file') for e in state.get('statements', {}).values()}
+        if self.statement_dir.is_dir():
+            for path in self.statement_dir.glob('*.pdf'):
+                if path.name not in used:
+                    path.unlink(missing_ok=True)
 
     def _process(self, name, file_id, content, accounts, by_id, source, details, record):
         part = {'filename': name, 'mimeType': 'application/pdf', 'partId': file_id, 'body': {'size': len(content)}}

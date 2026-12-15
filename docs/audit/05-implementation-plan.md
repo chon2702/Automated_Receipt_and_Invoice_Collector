@@ -598,3 +598,7 @@ Outcome counting normalized (one failure per mailbox and month with affected ser
 ## Card statement check (BW-Bank/LBBW CorporateWorld Mastercard) — closed 15 December 2026
 
 `goco bank-check <JJJJ-MM|JJJJ> <PDF>…` parses the inspected Mastercard layout locally, validates balances exactly and compares provider-level payments (booking date) with receipts of the collection period (month folders). Counts are review hints, never invoice matches. 806 passed / 1 unchanged skip. Not supported: Girokonto statements (no sample), OCR, amount matching.
+
+## Automatic card statement discovery and comparison in collect-period — closed 15 December 2026
+
+`collect-period` finds `Kreditkartenabrechnung*` PDFs in the Drive folder, validates them with the statement parser, keeps them apart from receipts and compares provider-level payments after both sources; incomplete coverage is marked as such. Open acceptance step: October 2026 statement of the second card is missing in Drive. **Next: Windows standalone release.**

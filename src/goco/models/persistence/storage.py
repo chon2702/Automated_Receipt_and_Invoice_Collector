@@ -29,6 +29,18 @@ def atomic_json(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def atomic_bytes(path, content):
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temporary=path.with_name('.'+path.name+'.'+uuid.uuid4().hex+'.tmp')
+    try:
+        with temporary.open('xb') as stream:
+            stream.write(content);stream.flush();os.fsync(stream.fileno())
+        os.replace(temporary,path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def publish_directory(stage, final):
     os.rename(stage,final)
 

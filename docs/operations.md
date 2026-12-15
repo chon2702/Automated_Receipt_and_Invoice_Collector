@@ -109,6 +109,19 @@ service). Receipts are counted per provider from the monthly collection folders 
 period), so the period must have been collected first. Fees are not service payments. Counts are
 review hints only; no payment is matched to an invoice. Girokonto statements are not supported.
 
+### Automatic card comparison in `collect-period`
+
+Drive files whose name starts with `Kreditkartenabrechnung` are statement candidates, never receipts:
+they get no service folder, no receipt count and no ZIP entry. Each is validated with the statement
+parser; valid ones are kept as `<archive>/kartenabrechnungen/Karte-<last4>_<start>_<end>_<hash>.pdf`
+and remembered in the Drive state by file version and parser version, so unchanged statements are not
+downloaded again (a newer parser re-reads the kept copy). Invalid ones are listed with their reason.
+After Gmail and Drive finish, statements whose own period (from the content, not the file name or
+upload date) touches the selected month or year are compared like `bank-check`. Every card seen in a
+valid statement gets its uncovered days reported. Missing coverage, unreadable statements or a failed
+comparison are shown separately and never change the collection result or exit code. Newer statements
+print the card number, older ones only the card account number; both end in the same four digits.
+
 ### Summary counting and ZIP export
 
 Each file or message counts once: a mailbox-level Gmail failure is one error, listed with the number of

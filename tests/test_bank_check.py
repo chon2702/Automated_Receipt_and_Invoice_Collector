@@ -157,3 +157,24 @@ def test_bank_check_cli_compares_with_collected_receipts_without_downloads(confi
     assert main(['--config', str(config_file), 'bank-check', '2026', str(path), str(broken)]) == 1
     out = capsys.readouterr().out
     assert 'kaputt.pdf: Datei nicht lesbar.' in out and 'Kein Abgleich erstellt.' in out
+
+
+def test_older_layout_card_account_refunded_fee_and_charged_settlement_row():
+    rows = [*ROWS[:2], '02.10.2026 1,75% Auslandseinsatzentgelt 0,35',  # fee refunded: a credit
+            '-22,00Ruecklastschrift Kreditkartenabrechnung08.10.202608.10.2026',  # printed like the payment
+            *ROWS[2:]]
+    text = statement_text(rows=rows).replace('MasterCard  5587 88XX XXXX 4321 TEST', 'Kreditkartenkonto 5587 88XX XXXX 4321')
+    statement = parse_text(text)
+    assert statement.card == '4321'
+    refund = [t for t in statement.transactions if t.text == 'Auslandseinsatzentgelt']
+    assert [t.amount for t in refund] == [Decimal('0.35')]
+    charged = [t for t in statement.transactions if t.text.startswith('Ruecklastschrift')]
+    assert [t.amount for t in charged] == [Decimal('-22.00')]
+    result = compare([statement], {}, NAMES, date(2026, 10, 1), date(2026, 10, 31))
+    assert result['credits'] == 3 and 'Ruecklastschrift Kreditkartenabrechnung' in [u['text'] for u in result['unknown']]
+
+
+def test_known_card_without_statement_is_a_coverage_gap():
+    result = bank.reconcile([parse_text(statement_text())], {}, NAMES, date(2026, 10, 1), date(2026, 10, 31),
+                            cards={'4321', '8888'})
+    assert result['gaps'] == [('8888', date(2026, 10, 1), date(2026, 10, 31))]

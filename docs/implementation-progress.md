@@ -1,5 +1,16 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## Automatic statement discovery in collect-period — 15 December 2026, accepted
+
+- `DriveCollector._statement`: `Kreditkartenabrechnung*` files are only candidates; the statement parser decides. Valid ones are kept under `kartenabrechnungen/`, cached by Drive version and parser version (a newer parser re-reads the kept copy, no download); they never enter receipts, month folders or ZIPs.
+- `PeriodCollector._bank` runs `bank.reconcile` after Gmail and Drive; statuses completed / no_coverage / unavailable / failed; never changes the collection result or exit code. Gaps are reported per known card; any gap marks the comparison `complete: false` and the report header "UNVOLLSTÄNDIG" with an explicit warning that it is no complete reconciliation.
+- Statement format corrections from the real Drive statements (parser version 2): card id from "Kreditkartenkonto" in the older layout; settlement-style rows keep their sign (a charged return is an expense); a refunded foreign fee is a credit.
+- Tests: 7 in `tests/test_collect_period_bank.py`, 2 more in `tests/test_bank_check.py`. Full suite: 814 passed, 1 unchanged skip at acceptance; 815 passed, 1 unchanged skip after adding the incompleteness marker test. One earlier full run reported 1 failure that did not reproduce in three later full runs; the affected test was not captured (output was cut to the summary line), so its cause is unknown and not resolved.
+- Live (masked): Drive folder has 22 statements, all 22 valid, 21 unique documents, 2 cards (Oct 2025 – Nov 2026). October collection with automatic comparison succeeded: 0 new originals, archive stays 705, 46 Drive receipts assigned to October. Repeated run: 0 downloads of receipts and statements, 0 duplicate originals.
+- Known coverage gaps: card …82xx has no statement after 29 May 2026 and none for 29 Nov – 30 Dec 2025; its October 2026 statement is not in the Drive folder, so the October comparison covers only card …53xx and is marked incomplete.
+- Annual collection with automatic comparison is verified by tests only, not by a live annual run.
+- Pending final acceptance: after the October statement of card …82xx is uploaded, run `collect-period 2026-10 --zip` and verify discovery, no re-downloads, both cards, and no statements in the ZIP.
+
 ## Card statement check (BW-Bank Mastercard) — 15 December 2026, accepted
 
 - `src/goco/models/bank/__init__.py`: parser for the inspected CorporateWorld Mastercard text layout (one row per booking, optional currency/foreign amount/rate, fee row attached to the preceding booking, statement-payment row, repeated page headers), Decimal balance validation, duplicate/overlap handling, coverage gaps, provider matching through catalog search names, provider-level comparison.

@@ -16,7 +16,13 @@ FEE = re.compile(rf'^{DATE} (\d+[.,]\d+ ?%) (.+?) {AMOUNT}$')
 # The statement payment is printed without spaces: amount, text, then both dates.
 SETTLEMENT = re.compile(rf'^{AMOUNT}(\D+?){DATE}{DATE}$')
 PERIOD = re.compile(r'Abrechnungszeitraum:\s*(\d\d)\.(\d\d)\.\s*-\s*(\d\d)\.(\d\d)\.(\d{4})')
-CARD = re.compile(r'MasterCard\s+\d{4} \d\dXX XXXX (\d{4})', re.IGNORECASE)
+# Newer statements print the card, older ones only the card account; both end in the same four digits.
+CARD = re.compile(r'(?:MasterCard|Kreditkartenkonto)\s+\d{4} \d\dXX XXXX (\d{4})', re.IGNORECASE)
+
+
+PARSER_VERSION = 2
+# Drive files with this name start are candidates; only the parser decides what is a statement.
+STATEMENT_NAME = re.compile(r'(?i)^\s*kreditkartenabrechnung')
 
 
 class StatementError(ValueError):
@@ -92,10 +98,15 @@ def parse_text(text, sha256=''):
         elif match := FEE.match(line):
             if not rows:
                 raise StatementError('fee_without_transaction')
-            rows[-1][6] += money(match.group(4))
+            fee = money(match.group(4))
+            if fee > 0:  # a refunded fee is a credit of its own, never a service payment
+                day = _day(match.group(1))
+                rows.append([day, day, match.group(3), fee, None, None, Decimal('0')])
+            else:
+                rows[-1][6] += fee
         elif match := SETTLEMENT.match(line):
             amount, words, first, booked = match.groups()
-            rows.append([_day(first), _day(booked), words.strip(), abs(money(amount)), None, None, Decimal('0')])
+            rows.append([_day(first), _day(booked), words.strip(), money(amount), None, None, Decimal('0')])
         elif re.match(rf'^{DATE}\s', line):
             raise StatementError('unrecognized_line')  # a booking line the parser does not understand
     statement = Statement(sha256, card.group(1) if card else None, start, end,
@@ -142,6 +153,35 @@ def combine(statements):
             raise StatementError('overlapping_statements')
         kept.append(statement)
     return kept, duplicates
+
+
+def month_range(months):
+    """First and last day of consecutive 'YYYY-MM' months."""
+    start = date(int(months[0][:4]), int(months[0][5:]), 1)
+    year, month = int(months[-1][:4]), int(months[-1][5:])
+    return start, date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+
+
+def reconcile(statements, receipts, names, start, end, cards=()):
+    """Combine statements, report coverage per card and compare providers with receipts.
+
+    cards names further known cards whose missing statements count as coverage gaps. Raises
+    StatementError for overlapping statements or when no statement touches the period.
+    """
+    kept, duplicates = combine(statements)
+    if not any(s.start <= end and start <= s.end for s in kept):
+        raise StatementError('no_coverage')
+    cards = sorted({s.card or '' for s in kept} | {card for card in cards if card})
+    result = {
+        'statements': [{'card': s.card, 'start': s.start, 'end': s.end, 'transactions': len(s.transactions)}
+                       for s in sorted(kept, key=lambda s: (s.card or '', s.start))],
+        'duplicates': duplicates,
+        'gaps': [(card or None, first, last) for card in cards
+                 for first, last in coverage_gaps(start, end, [s for s in kept if (s.card or '') == card])],
+    }
+    result['complete'] = not result['gaps']  # every known card covered on every day of the period
+    result.update(compare(kept, receipts, names, start, end))
+    return result
 
 
 def coverage_gaps(start, end, statements):

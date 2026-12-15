@@ -95,6 +95,10 @@ def period_summary_lines(summary, reason_text=lambda reason: reason):
             lines.append(f"  {stats.get('files', 0)} PDF-Dateien im Ordner, davon {stats.get('outside_period', 0)} "
                          f"außerhalb des Zeitraums; im Zeitraum {stats.get('downloaded', 0)} heruntergeladen und "
                          f"{stats.get('unchanged', 0)} unverändert aus früheren Läufen übernommen")
+            if stats.get('statements'):
+                lines.append(f"  davon {stats['statements']} Kreditkartenabrechnung(en), getrennt von den Belegen: "
+                             f"{stats.get('statements_downloaded', 0)} heruntergeladen, "
+                             f"{stats['statements'] - stats.get('statements_downloaded', 0)} unverändert übernommen")
             if stats.get('period_unknown'):
                 lines.append(f"  {stats['period_unknown']} Datei(en) ohne Drive-Zeitangabe: Zeitraum unbekannt, "
                              'trotzdem geprüft')
@@ -103,6 +107,29 @@ def period_summary_lines(summary, reason_text=lambda reason: reason):
                  f'zur Prüfung {counts["review"]} · kein Beleg {counts["not_receipt"]} · Fehler {counts["failed"]}')
     lines.append('Hinweis: Der Zeitraum richtet sich nach dem E-Mail-Eingang bzw. dem Hochladen/Ändern in '
                  'Google Drive, nicht nach dem Rechnungsdatum.')
+    if summary.bank is not None:
+        lines.extend(period_bank_lines(summary.bank))
+    return lines
+
+
+def period_bank_lines(result):
+    """Automatic card comparison after a collection; problems here never hide the receipts."""
+    lines = ['', f"Kreditkartenabrechnungen im Drive-Ordner: {result['found']} gefunden, {result['valid']} gültig"]
+    for name, reason in result['unsupported']:
+        lines.append(f'  nicht auswertbar: {name} – {BANK_REASONS.get(reason, reason)}')
+    for name in result['download_failed']:
+        lines.append(f'  nicht heruntergeladen: {name} – beim nächsten Lauf neuer Versuch')
+    status = result['status']
+    if status == 'completed':
+        return lines + bank_check_lines(result)
+    lines.append(f"Kartenabgleich {period_label(result['period'], result['months'])}: nicht durchgeführt")
+    if status == 'no_coverage':
+        lines.append('  Keine gültige Kreditkartenabrechnung deckt diesen Zeitraum ab.')
+    elif status == 'unavailable':
+        lines.append('  Google Drive war nicht erreichbar, daher keine Abrechnungen.')
+    else:
+        lines.append('  ' + BANK_REASONS.get(result.get('reason'), 'Unerwarteter Fehler im Abgleich.'))
+    lines.append('  Die Belege sind trotzdem gesammelt.')
     return lines
 
 
@@ -150,7 +177,9 @@ def _day(value):
 
 def bank_check_lines(result):
     """German report of a card statement check; counts are review hints, not invoice matches."""
-    lines = [f"Kartenabgleich {period_label(result['period'], result['months'])}"]
+    incomplete = bool(result.get('gaps'))
+    lines = [f"Kartenabgleich {period_label(result['period'], result['months'])}"
+             + (' – UNVOLLSTÄNDIG' if incomplete else '')]
     if result['errors']:
         for error in result['errors']:
             prefix = f"  {error['file']}: " if error['file'] else '  '
@@ -163,8 +192,12 @@ def bank_check_lines(result):
                      f"{item['transactions']} Buchungen, Kontostände geprüft")
     if result['duplicates']:
         lines.append(f"  {result['duplicates']} doppelt angegebene Abrechnung(en) nur einmal gezählt")
-    for start, end in result['gaps']:
-        lines.append(f"  Nicht abgedeckt: {_day(start)}–{_day(end)} – Zahlungen aus diesem Zeitraum fehlen im Abgleich.")
+    for card, start, end in result['gaps']:
+        lines.append(f"  Nicht abgedeckt{f' (Karte …{card})' if card else ''}: {_day(start)}–{_day(end)} – "
+                     f"Zahlungen aus diesem Zeitraum fehlen im Abgleich.")
+    if incomplete:
+        lines.append('  Achtung: Es fehlen Abrechnungen. Die folgenden Listen sind kein vollständiger Abgleich; '
+                     '„keine Zahlung erkannt“ kann an der fehlenden Abrechnung liegen.')
     providers = result['providers']
 
     def block(title, vendors):

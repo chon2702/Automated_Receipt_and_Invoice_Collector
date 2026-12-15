@@ -328,14 +328,11 @@ class BankCheck:
     paths: tuple
 
     def execute(self, context):
-        from datetime import date, timedelta
         from goco.controller.collect_period import period_months
         from goco.models import bank
 
         months = period_months(self.period, context.config.timezone)
-        start = date(int(months[0][:4]), int(months[0][5:]), 1)
-        year, month = int(months[-1][:4]), int(months[-1][5:])
-        end = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+        start, end = bank.month_range(months)
         result = {'period': self.period, 'months': months, 'start': start, 'end': end, 'errors': []}
         statements = []
         for path in self.paths:
@@ -349,17 +346,9 @@ class BankCheck:
         if result['errors']:
             return CommandResult(result, 1)
         try:
-            kept, duplicates = bank.combine(statements)
+            result.update(bank.reconcile(statements, context.store.period_receipts(months),
+                                         bank.provider_names(context.config.accounts), start, end))
         except bank.StatementError as error:
             result['errors'].append({'file': None, 'reason': str(error)})
             return CommandResult(result, 1)
-        result['statements'] = [{'card': s.card, 'start': s.start, 'end': s.end, 'transactions': len(s.transactions)}
-                                for s in kept]
-        result['duplicates'] = duplicates
-        result['gaps'] = bank.coverage_gaps(start, end, kept)
-        if result['gaps'] == [(start, end)]:
-            result['errors'].append({'file': None, 'reason': 'no_coverage'})
-            return CommandResult(result, 1)
-        result.update(bank.compare(kept, context.store.period_receipts(months),
-                                   bank.provider_names(context.config.accounts), start, end))
         return CommandResult(result)

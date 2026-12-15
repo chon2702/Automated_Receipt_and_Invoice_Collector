@@ -88,6 +88,7 @@ class SourceResult:
     coverage: list = field(default_factory=list)
     run_ids: list = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+    statements: list = field(default_factory=list)  # Drive card statements, never receipts
     interrupted: bool = False
 
     @property
@@ -114,6 +115,7 @@ class PeriodSummary:
     sources: dict
     account_ids: list
     export: dict | None = None  # result of an optional ZIP export after the collection
+    bank: dict | None = None    # automatic card statement comparison after both sources
 
     @property
     def outcomes(self):
@@ -189,7 +191,42 @@ class PeriodCollector:
                     job.join(0.2)
         if sources[DRIVE].status != 'not_configured':
             self._export_drive(sources[DRIVE])
-        return PeriodSummary(period, months, started, utcnow(), sources, account_ids)
+        summary = PeriodSummary(period, months, started, utcnow(), sources, account_ids)
+        summary.bank = self._bank(sources[DRIVE], period, months)
+        return summary
+
+    def _bank(self, drive, period, months):
+        """Compare card payments with the receipts of the period; never fails the collection."""
+        from datetime import date
+        from goco.controller.drive import STATEMENT_FOLDER
+        from goco.models import bank
+        if drive.status == 'not_configured':
+            return None
+        start, end = bank.month_range(months)
+        entries = drive.statements
+        result = {'period': period, 'months': months, 'start': start, 'end': end, 'errors': [],
+                  'found': len(entries), 'valid': sum(e['status'] == 'valid' for e in entries),
+                  'downloaded': sum(e['downloaded'] for e in entries),
+                  'unsupported': sorted((e['name'], e['status']) for e in entries
+                                        if e['status'] not in ('valid', 'download_failed')),
+                  'download_failed': sorted(e['name'] for e in entries if e['status'] == 'download_failed')}
+        relevant = [e for e in entries if e['status'] == 'valid'
+                    and date.fromisoformat(e['start']) <= end and start <= date.fromisoformat(e['end'])]
+        if not relevant:
+            result['status'] = 'unavailable' if drive.status == 'failed' and not entries else 'no_coverage'
+            return result
+        try:
+            statements = [bank.parse_statement((self.store.root / STATEMENT_FOLDER / e['file']).read_bytes())
+                          for e in relevant]
+            known_cards = {e.get('card') for e in entries if e['status'] == 'valid'}
+            result.update(bank.reconcile(statements, self.store.period_receipts(months),
+                                         bank.provider_names(self.config.accounts), start, end, known_cards))
+            result['status'] = 'completed'
+        except bank.StatementError as error:
+            result.update(status='failed', reason=str(error))
+        except Exception as error:  # the receipts stay collected whatever happens here
+            result.update(status='failed', reason='reconciliation_failed', error_type=type(error).__name__)
+        return result
 
     def _guard(self, result, work, *args):
         try:
@@ -256,6 +293,7 @@ class PeriodCollector:
                 continue
             result.outcomes.extend(summary.outcomes)
             result.run_ids.append(summary.run_id)
+            result.statements.extend(collector.statements)
             for key, value in mailbox_stats.items():
                 stats[key] = stats.get(key, 0) + value
         result.stats = stats

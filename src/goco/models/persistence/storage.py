@@ -184,38 +184,27 @@ class DocumentStore:
         the month folders that belong to no stored document are not included. No download.
         """
         import zipfile
-        documents = {doc.document_id: doc for doc in self.documents()}
-        pattern = re.compile(r'-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
         chosen, seen_ids, seen_hashes = [], set(), set()
-        result = {'documents': 0, 'duplicates': 0, 'not_archived': 0, 'failed': 0, 'services': {}, 'months': []}
-        for month in months:
-            parse_month(month, 'UTC')
-            folder = self.root / month
-            if not folder.is_dir():
+        entries, not_archived, found = self.period_files(months)
+        result = {'documents': 0, 'duplicates': 0, 'not_archived': not_archived, 'failed': 0, 'services': {},
+                  'months': found}
+        for folder, path, doc in entries:
+            if doc.document_id in seen_ids or doc.sha256 in seen_hashes:
+                result['duplicates'] += 1
                 continue
-            result['months'].append(month)
-            for path in sorted(p for p in folder.rglob('*') if p.is_file()):
-                match = pattern.search(path.stem)
-                doc = documents.get(match.group(1)) if match else None
-                if doc is None:
-                    result['not_archived'] += 1
-                    continue
-                if doc.document_id in seen_ids or doc.sha256 in seen_hashes:
-                    result['duplicates'] += 1
-                    continue
-                try:
-                    content = confined(self.root, doc.original_path).read_bytes()
-                except (OSError, ValueError):
-                    content = None
-                if content is None or hashlib.sha256(content).hexdigest() != doc.sha256:
-                    result['failed'] += 1
-                    continue
-                seen_ids.add(doc.document_id)
-                seen_hashes.add(doc.sha256)
-                arcname = path.relative_to(folder).as_posix()
-                chosen.append((arcname, content))
-                key = arcname.split('/')[0]
-                result['services'][key] = result['services'].get(key, 0) + 1
+            try:
+                content = confined(self.root, doc.original_path).read_bytes()
+            except (OSError, ValueError):
+                content = None
+            if content is None or hashlib.sha256(content).hexdigest() != doc.sha256:
+                result['failed'] += 1
+                continue
+            seen_ids.add(doc.document_id)
+            seen_hashes.add(doc.sha256)
+            arcname = path.relative_to(folder).as_posix()
+            chosen.append((arcname, content))
+            key = arcname.split('/')[0]
+            result['services'][key] = result['services'].get(key, 0) + 1
         result['documents'] = len(chosen)
         target = self.root / 'exports' / f'Belege-{period}.zip'
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +224,40 @@ class DocumentStore:
             temporary.unlink(missing_ok=True)
         result['path'] = str(target)
         return result
+
+    def period_files(self, months):
+        """Files of the monthly collection folders that belong to a stored document.
+
+        Returns ([(month folder, file, document)], files without a document, months found),
+        in folder order; the same document can appear in several months.
+        """
+        documents = {doc.document_id: doc for doc in self.documents()}
+        pattern = re.compile(r'-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
+        entries, not_archived, found = [], 0, []
+        for month in months:
+            parse_month(month, 'UTC')
+            folder = self.root / month
+            if not folder.is_dir():
+                continue
+            found.append(month)
+            for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+                match = pattern.search(path.stem)
+                doc = documents.get(match.group(1)) if match else None
+                if doc is None:
+                    not_archived += 1
+                else:
+                    entries.append((folder, path, doc))
+        return entries, not_archived, found
+
+    def period_receipts(self, months):
+        """Collected receipts per provider for these collection months, each original once."""
+        counts, seen = {}, set()
+        for _folder, _path, doc in self.period_files(months)[0]:
+            if doc.document_id in seen or doc.sha256 in seen:
+                continue
+            seen.update((doc.document_id, doc.sha256))
+            counts[doc.vendor_id] = counts.get(doc.vendor_id, 0) + 1
+        return counts
 
     def export_month(self, month, document_ids):
         with self._lock:

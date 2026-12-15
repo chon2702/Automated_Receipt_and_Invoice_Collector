@@ -1,0 +1,213 @@
+"""Local comparison of card payments with collected receipts.
+
+Only the BW-Bank/LBBW CorporateWorld Mastercard PDF statement is supported. Statements
+are read with the existing PDF text extraction and never stored or sent anywhere.
+"""
+import hashlib
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
+
+AMOUNT = r'(-?\d{1,3}(?:\.\d{3})*,\d\d)'
+DATE = r'(\d\d\.\d\d\.\d{4})'
+ROW = re.compile(rf'^{DATE} {DATE} (.+?) (?:([A-Z]{{3}}) {AMOUNT} (\d+,\d+) {AMOUNT}|{AMOUNT})$')
+FEE = re.compile(rf'^{DATE} (\d+[.,]\d+ ?%) (.+?) {AMOUNT}$')
+# The statement payment is printed without spaces: amount, text, then both dates.
+SETTLEMENT = re.compile(rf'^{AMOUNT}(\D+?){DATE}{DATE}$')
+PERIOD = re.compile(r'Abrechnungszeitraum:\s*(\d\d)\.(\d\d)\.\s*-\s*(\d\d)\.(\d\d)\.(\d{4})')
+CARD = re.compile(r'MasterCard\s+\d{4} \d\dXX XXXX (\d{4})', re.IGNORECASE)
+
+
+class StatementError(ValueError):
+    """The statement cannot be used; the code is shown in German by the view."""
+
+
+@dataclass(frozen=True)
+class Transaction:
+    transaction_date: date
+    booking_date: date
+    text: str
+    amount: Decimal                # EUR, negative for an expense, positive for a credit
+    currency: str | None = None    # original currency of a foreign transaction
+    foreign_amount: Decimal | None = None
+    fee: Decimal = Decimal('0')    # foreign transaction fee booked on the next line (negative)
+
+
+@dataclass(frozen=True)
+class Statement:
+    sha256: str
+    card: str | None
+    start: date
+    end: date
+    opening: Decimal
+    credits: Decimal
+    expenses: Decimal
+    closing: Decimal
+    transactions: tuple
+
+
+def money(text):
+    return Decimal(text.replace('.', '').replace(',', '.'))
+
+
+def _day(text):
+    day, month, year = text.split('.')
+    return date(int(year), int(month), int(day))
+
+
+def _one(values, code):
+    """A balance printed several times (summary and every page) must agree."""
+    if not values or len(set(values)) != 1:
+        raise StatementError(code)
+    return values[0]
+
+
+def parse_text(text, sha256=''):
+    if 'CorporateWorld Mastercard' not in text or 'Abrechnungszeitraum' not in text:
+        raise StatementError('unsupported_format')
+    period = PERIOD.search(text)
+    if not period:
+        raise StatementError('unsupported_format')
+    start_day, start_month, end_day, end_month, year = (int(g) for g in period.groups())
+    end = date(year, end_month, end_day)
+    start = date(year - (start_month > end_month), start_month, start_day)
+    card = CARD.search(text)
+    opening, closing, credits, expenses, rows = [], [], [], [], []
+    for raw in text.splitlines():
+        line = raw.replace('\xa0', ' ').strip()
+        amounts = re.findall(AMOUNT, line)
+        if line.startswith('Alter Kontostand') and amounts:
+            opening.append(money(amounts[-1]))
+        elif line.startswith('Neuer Kontostand') and amounts:
+            closing.append(money(amounts[-1]))
+        elif line.startswith('Gutschriften') and amounts:
+            credits.append(money(amounts[-1]))
+        elif line.startswith('Ausgaben') and amounts:
+            expenses.append(money(amounts[-1]))
+        elif match := ROW.match(line):
+            first, booked, words, currency, foreign, _rate, converted, plain = match.groups()
+            rows.append([_day(first), _day(booked), words, money(converted or plain), currency,
+                         money(foreign) if foreign else None, Decimal('0')])
+        elif match := FEE.match(line):
+            if not rows:
+                raise StatementError('fee_without_transaction')
+            rows[-1][6] += money(match.group(4))
+        elif match := SETTLEMENT.match(line):
+            amount, words, first, booked = match.groups()
+            rows.append([_day(first), _day(booked), words.strip(), abs(money(amount)), None, None, Decimal('0')])
+        elif re.match(rf'^{DATE}\s', line):
+            raise StatementError('unrecognized_line')  # a booking line the parser does not understand
+    statement = Statement(sha256, card.group(1) if card else None, start, end,
+                          _one(opening, 'balance_missing'), _one(credits, 'balance_missing'),
+                          _one(expenses, 'balance_missing'), _one(closing, 'balance_missing'),
+                          tuple(Transaction(*row) for row in rows))
+    spent = sum((t.amount for t in statement.transactions if t.amount < 0), Decimal('0'))
+    fees = sum((t.fee for t in statement.transactions), Decimal('0'))
+    received = sum((t.amount for t in statement.transactions if t.amount > 0), Decimal('0'))
+    if (statement.opening + statement.credits + statement.expenses != statement.closing
+            or spent + fees != statement.expenses or received != statement.credits):
+        raise StatementError('balance_mismatch')
+    return statement
+
+
+def parse_statement(content, inspect=None):
+    """Statement from PDF bytes; StatementError when it is unreadable, unsupported or incomplete."""
+    if inspect is None:
+        from goco.models.documents.pdf_text import inspect_pdf as inspect
+    result = inspect(content)
+    if result.get('reason') == 'pdf_encrypted_unsupported':
+        raise StatementError('encrypted')
+    if result.get('text_status') != 'present':
+        raise StatementError('no_text' if result.get('structure') in ('accessible', 'accessible_with_warnings')
+                             else 'unreadable')
+    return parse_text(result['text'], hashlib.sha256(content).hexdigest())
+
+
+def combine(statements):
+    """Drop repeated statements; overlapping periods of one card are an error, not a guess.
+
+    Returns (kept, duplicates). A statement counts as repeated when it has the same bytes, or
+    the same card and period with the same transactions.
+    """
+    kept, duplicates = [], 0
+    for statement in statements:
+        twin = next((s for s in kept if s.sha256 == statement.sha256 or
+                     (s.card, s.start, s.end, s.transactions) ==
+                     (statement.card, statement.start, statement.end, statement.transactions)), None)
+        if twin is not None:
+            duplicates += 1
+            continue
+        if any(s.card == statement.card and s.start <= statement.end and statement.start <= s.end for s in kept):
+            raise StatementError('overlapping_statements')
+        kept.append(statement)
+    return kept, duplicates
+
+
+def coverage_gaps(start, end, statements):
+    """Date ranges inside [start, end] that no statement covers."""
+    gaps, day = [], start
+    for statement in sorted(statements, key=lambda s: s.start):
+        if statement.end < day:
+            continue
+        if statement.start > day:
+            gaps.append((day, min(end, statement.start - timedelta(days=1))))
+        day = max(day, statement.end + timedelta(days=1))
+        if day > end:
+            break
+    if day <= end:
+        gaps.append((day, end))
+    return [gap for gap in gaps if gap[0] <= gap[1] and gap[0] <= end]
+
+
+def provider_names(accounts):
+    """Catalog search names to provider (vendor) ids; services of one provider share it."""
+    names = {}
+    for account in accounts:
+        for name in (account['product'], *account.get('search_aliases', ())):
+            names.setdefault(name.casefold(), set()).add(account['vendor_id'])
+    return [(re.compile(r'(?<![0-9a-z])' + re.escape(name) + r'(?![0-9a-z])'), vendors)
+            for name, vendors in names.items()]
+
+
+def providers_for(text, names):
+    folded = text.casefold()
+    return sorted({vendor for pattern, vendors in names if pattern.search(folded) for vendor in vendors})
+
+
+def compare(statements, receipts, names, start, end):
+    """Provider-level comparison of expenses booked in [start, end] with receipt counts.
+
+    receipts maps provider id to the number of receipts collected for the period. Counts
+    are review hints: a payment is never matched to an individual invoice.
+    """
+    providers, unknown, ambiguous = {}, [], []
+    credits = outside = 0
+    fees = Decimal('0')
+    for statement in statements:
+        for item in statement.transactions:
+            if not start <= item.booking_date <= end:
+                outside += 1
+                continue
+            if item.amount > 0:
+                credits += 1
+                continue
+            fees += item.fee
+            found = providers_for(item.text, names)
+            if len(found) == 1:
+                entry = providers.setdefault(found[0], {'payments': 0, 'amount': Decimal('0'), 'receipts': 0})
+                entry['payments'] += 1
+                entry['amount'] += -item.amount
+            else:
+                (ambiguous if found else unknown).append(
+                    {'booking_date': item.booking_date, 'text': item.text, 'amount': -item.amount,
+                     'providers': found})
+    for vendor, count in receipts.items():
+        providers.setdefault(vendor, {'payments': 0, 'amount': Decimal('0'), 'receipts': 0})['receipts'] = count
+    return {
+        'providers': dict(sorted(providers.items())),
+        'paid_with_receipts': [v for v, e in sorted(providers.items()) if e['payments'] and e['receipts']],
+        'paid_without_receipts': [v for v, e in sorted(providers.items()) if e['payments'] and not e['receipts']],
+        'receipts_without_payment': [v for v, e in sorted(providers.items()) if e['receipts'] and not e['payments']],
+        'unknown': unknown, 'ambiguous': ambiguous, 'credits': credits, 'fees': -fees, 'outside_period': outside,
+    }

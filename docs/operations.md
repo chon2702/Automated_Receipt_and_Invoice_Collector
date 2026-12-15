@@ -95,6 +95,20 @@ Gmail receipts by receipt month. The summary lists each source (new originals, a
 review, not a receipt, errors) and a total of distinct new originals. No browser opens for
 `collect-period`; the interactive start signs in where needed. `drive collect` and `collect` remain.
 
+### Card statement check (`bank-check`)
+
+`goco bank-check 2026-10 <PDF> [<PDF> …]` (or a year) reads BW-Bank/LBBW CorporateWorld Mastercard
+statements locally with the existing PDF text extraction; nothing is stored, uploaded or downloaded.
+Each statement must reconcile exactly (Decimal): old balance + credits + expenses = new balance, the
+expense rows plus foreign transaction fees equal "Ausgaben", the credit rows equal "Gutschriften".
+Otherwise, or for unreadable, encrypted, text-free or other formats, no comparison is shown. Repeated
+statements (same bytes, or same card, period and rows) count once; overlapping periods of one card
+with different rows are refused. Expenses are selected by booking date and assigned to a provider
+via the catalog search names (one provider, none = unknown, several = ambiguous; never a single
+service). Receipts are counted per provider from the monthly collection folders (source-based
+period), so the period must have been collected first. Fees are not service payments. Counts are
+review hints only; no payment is matched to an invoice. Girokonto statements are not supported.
+
 ### Summary counting and ZIP export
 
 Each file or message counts once: a mailbox-level Gmail failure is one error, listed with the number of

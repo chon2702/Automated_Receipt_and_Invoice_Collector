@@ -121,3 +121,72 @@ def zip_summary_lines(result):
     lines.append('  Zeitraum nach E-Mail-Eingang bzw. Drive-Hochladen, nicht nach Rechnungsdatum; '
                  'Dateien ohne Zeitangabe sind nicht enthalten.')
     return lines
+
+
+BANK_REASONS = {
+    'unreadable': 'Datei nicht lesbar.',
+    'encrypted': 'PDF ist verschlüsselt.',
+    'no_text': 'PDF enthält keinen auswertbaren Text (Scan?).',
+    'unsupported_format': 'Format nicht unterstützt – erwartet wird eine BW-Bank/LBBW CorporateWorld '
+                          'Mastercard-Abrechnung.',
+    'unrecognized_line': 'Eine Buchungszeile konnte nicht gelesen werden – Auslesen unvollständig.',
+    'fee_without_transaction': 'Auslandseinsatzentgelt ohne vorangehende Buchung – Auslesen unvollständig.',
+    'balance_missing': 'Kontostände fehlen oder widersprechen sich.',
+    'balance_mismatch': 'Die gelesenen Buchungen ergeben nicht die Kontostände der Abrechnung – '
+                        'Auslesen unvollständig.',
+    'overlapping_statements': 'Abrechnungen derselben Karte überschneiden sich zeitlich, haben aber '
+                              'unterschiedlichen Inhalt.',
+    'no_coverage': 'Keine Abrechnung deckt den gewählten Zeitraum ab.',
+}
+
+
+def _eur(value):
+    return f'{value:,.2f}'.replace(',', '#').replace('.', ',').replace('#', '.') + ' EUR'
+
+
+def _day(value):
+    return value.strftime('%d.%m.%Y')
+
+
+def bank_check_lines(result):
+    """German report of a card statement check; counts are review hints, not invoice matches."""
+    lines = [f"Kartenabgleich {period_label(result['period'], result['months'])}"]
+    if result['errors']:
+        for error in result['errors']:
+            prefix = f"  {error['file']}: " if error['file'] else '  '
+            lines.append(prefix + BANK_REASONS.get(error['reason'], error['reason']))
+        lines.append('Kein Abgleich erstellt.')
+        return lines
+    for item in result['statements']:
+        card = f"Karte …{item['card']}" if item['card'] else 'Karte unbekannt'
+        lines.append(f"  Abrechnung {card}: {_day(item['start'])}–{_day(item['end'])}, "
+                     f"{item['transactions']} Buchungen, Kontostände geprüft")
+    if result['duplicates']:
+        lines.append(f"  {result['duplicates']} doppelt angegebene Abrechnung(en) nur einmal gezählt")
+    for start, end in result['gaps']:
+        lines.append(f"  Nicht abgedeckt: {_day(start)}–{_day(end)} – Zahlungen aus diesem Zeitraum fehlen im Abgleich.")
+    providers = result['providers']
+
+    def block(title, vendors):
+        lines.append(f'{title} ({len(vendors)}):')
+        for vendor in vendors:
+            entry = providers[vendor]
+            paid = f"{entry['payments']} Zahlung(en) {_eur(entry['amount'])}" if entry['payments'] else ''
+            lines.append(f"  {vendor:<16} {paid:<28} {entry['receipts']} Beleg(e)".rstrip())
+
+    block('Bezahlt, Beleg vorhanden', result['paid_with_receipts'])
+    block('Bezahlt, kein Beleg im Zeitraum', result['paid_without_receipts'])
+    block('Beleg vorhanden, keine Zahlung auf der Karte erkannt', result['receipts_without_payment'])
+    for title, items in (('Zahlungen ohne erkannten Dienst', result['unknown']),
+                         ('Mehrdeutige Zahlungen', result['ambiguous'])):
+        lines.append(f'{title} ({len(items)}):')
+        for item in items:
+            also = f" ({', '.join(item['providers'])})" if item['providers'] else ''
+            lines.append(f"  {_day(item['booking_date'])}  {item['text']}  {_eur(item['amount'])}{also}")
+    lines.append(f"Außerdem: {result['credits']} Gutschrift(en), {result['outside_period']} Buchung(en) außerhalb "
+                 f"des Zeitraums, Auslandseinsatzentgelte {_eur(result['fees'])} (keine Dienstzahlungen).")
+    lines.append('Hinweis: Zahlungen nach Buchungsdatum der Abrechnung, Belege nach Sammelzeitraum '
+                 '(E-Mail-Eingang bzw. Drive-Hochladen), nicht nach Rechnungsdatum. Abweichende Anzahlen '
+                 'sind Prüfhinweise, kein Nachweis fehlender Rechnungen; Zahlungen werden keiner einzelnen '
+                 'Rechnung zugeordnet.')
+    return lines

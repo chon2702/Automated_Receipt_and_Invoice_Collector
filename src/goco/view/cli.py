@@ -8,7 +8,7 @@ import sys
 
 from ..controller import dispatch
 from ..controller.commands import (
-    Collect, CollectPeriod, DocumentFields, ExportPeriod, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
+    BankCheck, Collect, CollectPeriod, DocumentFields, ExportPeriod, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
     ListServices, Login, RebuildIndex, SetDriveFolder, Status, ValidateConfig, VerifyDocument,
 )
 from ..models import DOCUMENT_TYPES
@@ -190,6 +190,11 @@ def _period_command(args):
     return CollectPeriod(args.period, getattr(args, 'zip', False))
 
 
+def bank_lines(data):
+    from .diagnostics import bank_check_lines
+    return bank_check_lines(data)
+
+
 def zip_lines(data):
     from .diagnostics import zip_summary_lines
     return zip_summary_lines(data)
@@ -313,6 +318,12 @@ def _parser():
     export.add_argument('period', help='z. B. 2026-11 oder 2026')
     export.set_defaults(build=lambda args: ExportPeriod(_period_command(args).period),
                         render=lambda data, args: [print(safe_text(line)) for line in zip_lines(data)])
+    bank = sub.add_parser('bank-check', help='Kartenzahlungen eines Monats oder Jahres mit den gesammelten Belegen '
+                                             'vergleichen (BW-Bank/LBBW CorporateWorld Mastercard-PDF, nur lokal)')
+    bank.add_argument('period', help='z. B. 2026-10 oder 2026')
+    bank.add_argument('statements', nargs='+', help='eine oder mehrere Abrechnungen als PDF')
+    bank.set_defaults(build=lambda args: BankCheck(_period_command(args).period, tuple(args.statements)),
+                      render=lambda data, args: [print(safe_text(line)) for line in bank_lines(data)])
     index = sub.add_parser('index').add_subparsers(dest='action', required=True)
     index.add_parser('rebuild').set_defaults(build=lambda args: RebuildIndex(), render=_render_json)
     return parser

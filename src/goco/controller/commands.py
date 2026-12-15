@@ -319,3 +319,47 @@ class DriveCollect:
             summary, stats = DriveCollector(context.config, context.store, mailbox['id']).collect()
         failed = any(item['outcome'] in ('failed', 'auth_required') for item in summary.outcomes)
         return CommandResult({'summary': summary, 'stats': stats}, int(failed))
+
+
+@dataclass(frozen=True)
+class BankCheck:
+    """Card payments of a month or year compared with the collected receipts; no download."""
+    period: str
+    paths: tuple
+
+    def execute(self, context):
+        from datetime import date, timedelta
+        from goco.controller.collect_period import period_months
+        from goco.models import bank
+
+        months = period_months(self.period, context.config.timezone)
+        start = date(int(months[0][:4]), int(months[0][5:]), 1)
+        year, month = int(months[-1][:4]), int(months[-1][5:])
+        end = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+        result = {'period': self.period, 'months': months, 'start': start, 'end': end, 'errors': []}
+        statements = []
+        for path in self.paths:
+            name = Path(path).name
+            try:
+                statements.append(bank.parse_statement(Path(path).read_bytes()))
+            except OSError:
+                result['errors'].append({'file': name, 'reason': 'unreadable'})
+            except bank.StatementError as error:
+                result['errors'].append({'file': name, 'reason': str(error)})
+        if result['errors']:
+            return CommandResult(result, 1)
+        try:
+            kept, duplicates = bank.combine(statements)
+        except bank.StatementError as error:
+            result['errors'].append({'file': None, 'reason': str(error)})
+            return CommandResult(result, 1)
+        result['statements'] = [{'card': s.card, 'start': s.start, 'end': s.end, 'transactions': len(s.transactions)}
+                                for s in kept]
+        result['duplicates'] = duplicates
+        result['gaps'] = bank.coverage_gaps(start, end, kept)
+        if result['gaps'] == [(start, end)]:
+            result['errors'].append({'file': None, 'reason': 'no_coverage'})
+            return CommandResult(result, 1)
+        result.update(bank.compare(kept, context.store.period_receipts(months),
+                                   bank.provider_names(context.config.accounts), start, end))
+        return CommandResult(result)

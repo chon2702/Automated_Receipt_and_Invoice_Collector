@@ -593,4 +593,8 @@ Accepted by the owner: live 2026 Gmail collection (27 originals, zero download f
 
 ## Collection summary corrections and period ZIP export — closed 15 December 2026
 
-Outcome counting normalized (one failure per mailbox and month with affected services, Gmail non-receipts listed, unchanged Drive files counted by their earlier result, failure diagnostics without exception text) and `export-period` / `collect-period --zip` added on top of the existing month folders. Final suite 799 passed / 1 unchanged skip; live November ZIP with 35 originals and no downloads. **Next: bank reconciliation, after its workflow is defined with the owner.**
+Outcome counting normalized (one failure per mailbox and month with affected services, Gmail non-receipts listed, unchanged Drive files counted by their earlier result, failure diagnostics without exception text) and `export-period` / `collect-period --zip` added on top of the existing month folders. Final suite 799 passed / 1 unchanged skip; live November ZIP with 35 originals and no downloads. Next: bank reconciliation (done below).
+
+## Card statement check (BW-Bank/LBBW CorporateWorld Mastercard) — closed 15 December 2026
+
+`goco bank-check <JJJJ-MM|JJJJ> <PDF>…` parses the inspected Mastercard layout locally, validates balances exactly and compares provider-level payments (booking date) with receipts of the collection period (month folders). Counts are review hints, never invoice matches. 806 passed / 1 unchanged skip. Not supported: Girokonto statements (no sample), OCR, amount matching.

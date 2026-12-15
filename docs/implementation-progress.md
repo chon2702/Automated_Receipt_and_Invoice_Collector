@@ -1,5 +1,12 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## Card statement check (BW-Bank Mastercard) — 15 December 2026, accepted
+
+- `src/goco/models/bank/__init__.py`: parser for the inspected CorporateWorld Mastercard text layout (one row per booking, optional currency/foreign amount/rate, fee row attached to the preceding booking, statement-payment row, repeated page headers), Decimal balance validation, duplicate/overlap handling, coverage gaps, provider matching through catalog search names, provider-level comparison.
+- `DocumentStore.period_files` (shared with the ZIP export) and `period_receipts`; `BankCheck` command; CLI `bank-check` with German report and date-semantics note.
+- Tests: `tests/test_bank_check.py` (7, synthetic statements only). Full suite: 806 passed, 1 unchanged skip.
+- Real October statement (local, masked): balances reconciled, 12 expenses + 1 credit, 11 expenses assigned to 8 providers, 1 unknown, 0 ambiguous, repeated input counted once, one uncovered day reported.
+
 ## Summary corrections and period ZIP export — 15 December 2026
 
 - Summary: a mailbox-level Gmail failure is still recorded per service (scope visible) but counted once per mailbox and month, with `affected_services` and the error class; failure details hold `error_type`, `cause_type`, `errno`/`winerror`, never exception text. Drive/other unexpected errors report `collection_failed` plus class.

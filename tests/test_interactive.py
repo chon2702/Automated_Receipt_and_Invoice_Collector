@@ -117,7 +117,7 @@ def test_esc_at_confirmation_cancels_before_collection(manager, gmail):
 
 def test_run_shows_one_line_per_vendor_and_opens_folder(manager, gmail):
     opened = []
-    code, out = start(manager, 'enter', 'enter', 'down', 'enter', 'down', 'down', 'enter', opened=opened)
+    code, out = start(manager, 'enter', 'enter', 'down', 'enter', 'down', 'down', 'down', 'enter', opened=opened)
     assert code == 0
     assert 'Abruf läuft … 4 E-Mails geprüft' in out
     assert 'Ergebnis für Oktober 2026:' in out
@@ -128,7 +128,7 @@ def test_run_shows_one_line_per_vendor_and_opens_folder(manager, gmail):
     assert 'Webflow         1 Prüffall' in lines
     assert 'Make / Celonis  keine passenden E-Mails' in lines
     assert any(line.startswith('Prüffälle liegen zur Durchsicht im Ordner') for line in lines)
-    assert '  > Hauptmenü\n    Belegordner öffnen\n    Beenden\n' in out
+    assert '  > Hauptmenü\n    Belegordner öffnen\n    ZIP-Datei erstellen\n    Beenden\n' in out
     assert opened == [manager.parent / 'documents' / '2026-10']
 
     code, out = start(manager, 'enter', 'enter', 'esc')

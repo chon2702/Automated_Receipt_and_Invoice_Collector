@@ -174,6 +174,68 @@ class DocumentStore:
         if details: details['metadata_review']=bool(conflict or candidate.service_unassigned or not metadata.get('verified') or candidate.document_type=='unknown')
         return CollectionOutcome(candidate.account_id,'review_required' if needs_review else 'saved',reason,ident,details=details)
 
+    def export_period_zip(self, period, months):
+        """Write <root>/exports/Belege-<period>.zip from the monthly collection folders.
+
+        The month folders already hold one copy per collected document of that collection
+        month (Gmail: e-mail receipt month, Drive: upload/change month). The ZIP takes the
+        exact original bytes from the archive, keeps <vendor>/<service>/ folders and contains
+        each original once, also across months and identical bytes stored twice. Files in
+        the month folders that belong to no stored document are not included. No download.
+        """
+        import zipfile
+        documents = {doc.document_id: doc for doc in self.documents()}
+        pattern = re.compile(r'-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
+        chosen, seen_ids, seen_hashes = [], set(), set()
+        result = {'documents': 0, 'duplicates': 0, 'not_archived': 0, 'failed': 0, 'services': {}, 'months': []}
+        for month in months:
+            parse_month(month, 'UTC')
+            folder = self.root / month
+            if not folder.is_dir():
+                continue
+            result['months'].append(month)
+            for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+                match = pattern.search(path.stem)
+                doc = documents.get(match.group(1)) if match else None
+                if doc is None:
+                    result['not_archived'] += 1
+                    continue
+                if doc.document_id in seen_ids or doc.sha256 in seen_hashes:
+                    result['duplicates'] += 1
+                    continue
+                try:
+                    content = confined(self.root, doc.original_path).read_bytes()
+                except (OSError, ValueError):
+                    content = None
+                if content is None or hashlib.sha256(content).hexdigest() != doc.sha256:
+                    result['failed'] += 1
+                    continue
+                seen_ids.add(doc.document_id)
+                seen_hashes.add(doc.sha256)
+                arcname = path.relative_to(folder).as_posix()
+                chosen.append((arcname, content))
+                key = arcname.split('/')[0]
+                result['services'][key] = result['services'].get(key, 0) + 1
+        result['documents'] = len(chosen)
+        target = self.root / 'exports' / f'Belege-{period}.zip'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.parent / ('.' + uuid.uuid4().hex + '.tmp')
+        note = ('Belege für ' + period + '\r\n\r\n'
+                'Der Zeitraum richtet sich nach dem Eingang der E-Mail (Gmail) bzw. dem Hochladen oder\r\n'
+                'Ändern der Datei (Google Drive). Er ist kein geprüftes Rechnungsdatum.\r\n'
+                'Dateien ohne Zeitangabe sind keinem Zeitraum zugeordnet und hier nicht enthalten.\r\n'
+                'Jede Datei ist ein unverändertes Original; Ordner: Anbieter/Dienst.\r\n')
+        try:
+            with zipfile.ZipFile(temporary, 'x', zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr('LIESMICH.txt', note.encode('utf-8'))
+                for arcname, content in chosen:  # names carry the document UUID: unique
+                    archive.writestr(arcname, content)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        result['path'] = str(target)
+        return result
+
     def export_month(self, month, document_ids):
         with self._lock:
             return self._export_month(month, document_ids)

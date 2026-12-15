@@ -8,7 +8,7 @@ import sys
 
 from ..controller import dispatch
 from ..controller.commands import (
-    Collect, CollectPeriod, DocumentFields, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
+    Collect, CollectPeriod, DocumentFields, ExportPeriod, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
     ListServices, Login, RebuildIndex, SetDriveFolder, Status, ValidateConfig, VerifyDocument,
 )
 from ..models import DOCUMENT_TYPES
@@ -187,19 +187,28 @@ def _period_command(args):
     import re
     if not re.fullmatch(r'[0-9]{4}(-(0[1-9]|1[0-2]))?', args.period):
         raise ValueError('Zeitraum bitte als Monat (z. B. 2026-11) oder Jahr (z. B. 2026) angeben.')
-    return CollectPeriod(args.period)
+    return CollectPeriod(args.period, getattr(args, 'zip', False))
+
+
+def zip_lines(data):
+    from .diagnostics import zip_summary_lines
+    return zip_summary_lines(data)
 
 
 def _render_period(summary, args):
     from .diagnostics import period_summary_lines, pdf_problem_lines
     if args.format == 'json':
         _render_json({'period': summary.period, 'months': summary.months, 'new_documents': summary.new_documents,
+                      'export': summary.export,
                       'counts': summary.counts, 'outcomes': summary.outcomes,
                       'sources': {name: {**asdict(result), 'counts': result.counts}
                                   for name, result in summary.sources.items()}}, args)
         return
     for line in period_summary_lines(summary, _reason_text):
         print(safe_text(line))
+    if summary.export is not None:
+        for line in zip_lines(summary.export):
+            print(safe_text(line))
     problems = pdf_problem_lines(summary.outcomes)
     if problems:
         print('PDF-Auswertung zur Prüfung:')
@@ -297,7 +306,13 @@ def _parser():
                                                   'aus Gmail und Google Drive gleichzeitig abrufen')
     period.add_argument('period', help='z. B. 2026-11 oder 2026')
     period.add_argument('--format', choices=['text', 'json'], default='text')
+    period.add_argument('--zip', action='store_true', help='danach die Belege des Zeitraums als ZIP-Datei ablegen')
     period.set_defaults(build=_period_command, render=_render_period)
+    export = sub.add_parser('export-period', help='Bereits gesammelte Belege eines Monats oder Jahres als ZIP-Datei '
+                                                  '(ohne erneuten Abruf)')
+    export.add_argument('period', help='z. B. 2026-11 oder 2026')
+    export.set_defaults(build=lambda args: ExportPeriod(_period_command(args).period),
+                        render=lambda data, args: [print(safe_text(line)) for line in zip_lines(data)])
     index = sub.add_parser('index').add_subparsers(dest='action', required=True)
     index.add_parser('rebuild').set_defaults(build=lambda args: RebuildIndex(), render=_render_json)
     return parser

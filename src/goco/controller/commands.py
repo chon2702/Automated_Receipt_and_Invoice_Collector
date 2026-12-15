@@ -252,6 +252,7 @@ class CollectPeriod:
     No browser opens here; missing sign-ins are reported per source and the other source continues.
     """
     period: str
+    zip: bool = False
 
     def execute(self, context):
         from goco.controller.collect_period import PeriodCollector, period_months
@@ -263,7 +264,22 @@ class CollectPeriod:
             drive_clients, drive_errors = connect_drive(config, interactive=False)
             summary = PeriodCollector(config, context.store, drive_clients=drive_clients,
                                       drive_errors=drive_errors).collect(self.period)
+            if self.zip:
+                summary.export = context.store.export_period_zip(self.period, summary.months)
         return CommandResult(summary, int(summary.failed))
+
+
+@dataclass(frozen=True)
+class ExportPeriod:
+    """ZIP of the receipts already collected for a month or year; nothing is downloaded."""
+    period: str
+
+    def execute(self, context):
+        from goco.controller.collect_period import period_months
+
+        months = period_months(self.period, context.config.timezone)
+        with WriterLock(context.config.state_dir):
+            return CommandResult(context.store.export_period_zip(self.period, months))
 
 
 @dataclass(frozen=True)

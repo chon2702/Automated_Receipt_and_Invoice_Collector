@@ -95,6 +95,22 @@ Gmail receipts by receipt month. The summary lists each source (new originals, a
 review, not a receipt, errors) and a total of distinct new originals. No browser opens for
 `collect-period`; the interactive start signs in where needed. `drive collect` and `collect` remain.
 
+### Summary counting and ZIP export
+
+Each file or message counts once: a mailbox-level Gmail failure is one error, listed with the number of
+affected services and its error class (and OS error number); exception messages are not stored, since
+they can contain URLs, paths or search terms. Checked non-receipt PDFs are counted for Gmail and Drive.
+Unchanged Drive files are not downloaded again and count under their earlier result (archived, review,
+not a receipt); the Drive line shows downloads and reused results separately.
+
+`goco export-period 2026-11` (or `2026`) writes `<archive>/exports/Belege-<period>.zip` from the
+monthly collection folders without any download; `collect-period … --zip` collects first. The ZIP holds
+the exact archived originals under `<vendor>/<service>/`, each original once (by document and by
+content hash, also across months), plus `LIESMICH.txt` stating that the period is the e-mail receipt or
+Drive upload/change month, not an invoice date. Unrelated PDFs are never in the archive and so never in
+the ZIP; Drive files without a time are in no month folder and therefore not in any ZIP. The
+interactive start offers "ZIP-Datei erstellen" after a collection.
+
 ## Sender-independent receipt collection
 
 Select the mailbox/services and collection month as before. Original providers, forwarded mail, colleagues and private senders use the same per-PDF recognition. Each attachment's filename and readable issuer/service content decide its service; sender rules cannot override that identity or assign every PDF in a mixed email to one provider. A provider name in the email alone is insufficient to save an unrelated document. Known receipt filenames can support no-text PDFs; no OCR is added.

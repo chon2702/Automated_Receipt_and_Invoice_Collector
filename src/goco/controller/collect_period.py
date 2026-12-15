@@ -113,6 +113,7 @@ class PeriodSummary:
     completed_at: str
     sources: dict
     account_ids: list
+    export: dict | None = None  # result of an optional ZIP export after the collection
 
     @property
     def outcomes(self):

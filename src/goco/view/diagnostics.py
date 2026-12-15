@@ -104,3 +104,20 @@ def period_summary_lines(summary, reason_text=lambda reason: reason):
     lines.append('Hinweis: Der Zeitraum richtet sich nach dem E-Mail-Eingang bzw. dem Hochladen/Ändern in '
                  'Google Drive, nicht nach dem Rechnungsdatum.')
     return lines
+
+
+def zip_summary_lines(result):
+    """German result of a period ZIP export."""
+    if not result['documents']:
+        return ['ZIP-Datei: Für diesen Zeitraum liegen noch keine gesammelten Belege vor. '
+                'Bitte zuerst „collect-period“ ausführen.', f"Leere ZIP-Datei: {result['path']}"]
+    services = ', '.join(f'{name} {count}' for name, count in sorted(result['services'].items()))
+    lines = [f"ZIP-Datei erstellt: {result['path']}",
+             f"  {result['documents']} Originale ({services})"]
+    if result['duplicates']:
+        lines.append(f"  {result['duplicates']} doppelte Einträge nur einmal aufgenommen")
+    if result['failed']:
+        lines.append(f"  {result['failed']} Originale nicht lesbar oder verändert – nicht aufgenommen")
+    lines.append('  Zeitraum nach E-Mail-Eingang bzw. Drive-Hochladen, nicht nach Rechnungsdatum; '
+                 'Dateien ohne Zeitangabe sind nicht enthalten.')
+    return lines

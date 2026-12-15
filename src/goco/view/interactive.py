@@ -461,9 +461,20 @@ def _collect_month(console, config_path, today, opener, info):
             console.write('Gespeicherte PDFs mit ausstehender Prüfung: Rechnungsdaten werden später ergänzt.')
     console.write()
     while True:
-        choice = console.choose('Was möchten Sie tun?', ['Hauptmenü', 'Belegordner öffnen', 'Beenden'])
+        choice = console.choose('Was möchten Sie tun?',
+                                ['Hauptmenü', 'Belegordner öffnen', 'ZIP-Datei erstellen', 'Beenden'])
         if choice == 0:
             return None
+        if choice == 2:
+            from goco.controller.commands import ExportPeriod
+            from .diagnostics import zip_summary_lines
+            exported = dispatch(config_path, ExportPeriod(month))
+            if exported.error is None:
+                for line in zip_summary_lines(exported.data):
+                    console.write(line)
+            else:
+                console.write(f'Die ZIP-Datei konnte nicht erstellt werden: {exported.error}')
+            continue
         if choice != 1:
             return result.exit_code
         if not opener(output_dir):

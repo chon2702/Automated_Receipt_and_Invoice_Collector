@@ -1,5 +1,14 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## Summary corrections and period ZIP export — 15 December 2026
+
+- Summary: a mailbox-level Gmail failure is still recorded per service (scope visible) but counted once per mailbox and month, with `affected_services` and the error class; failure details hold `error_type`, `cause_type`, `errno`/`winerror`, never exception text. Drive/other unexpected errors report `collection_failed` plus class.
+- Gmail now lists checked PDFs without invoice wording (and card statements) as `skipped/no_invoice_feature`, like Drive. Unchanged Drive files count under their earlier result (`previous_reason`) instead of a separate column; no download, no second review file.
+- `DocumentStore.export_period_zip` builds `exports/Belege-<period>.zip` from the existing month folders: exact original bytes read from the archive and hash-checked, `<vendor>/<service>/` layout, one entry per document and per content hash, `LIESMICH.txt` on source-based periods. CLI `export-period`, `collect-period --zip`, interactive "ZIP-Datei erstellen".
+- Tests: 4 summary cases in `tests/test_collect_period.py`, 5 in `tests/test_period_zip.py` (month, year, isolation, identical bytes under two accounts, no download, German CLI). One interactive menu test updated.
+- Final verification: **799 passed, 1 unchanged skip** (full suite, 6:04).
+- Live: `goco export-period 2026-11` on the real archive wrote `exports/Belege-2026-11.zip` with **35 original receipts** (anthropic 8, elevenlabs 7, linkedin 4, microsoft 4, atlassian 3, prm 2, aws, calendly, github, google, meta, netcup, webflow 1 each), without any Gmail or Drive request; archived originals unchanged. Accepted by the owner.
+
 ## One-click month or year collection — 15 December 2026
 
 - `controller/collect_period.py::PeriodCollector` runs the existing Gmail `Runner` (each month of the period) and `DriveCollector` (period window) in two threads; `GuidedCollect` (interactive start, now also "Ganzes Jahr") and the new CLI `collect-period JJJJ-MM|JJJJ` use it. No second pipeline, no new dependency or schema.

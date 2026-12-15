@@ -590,3 +590,7 @@ Accepted by the owner: live 2026 Gmail collection (27 originals, zero download f
 ## One-click month or year collection — implemented 15 December 2026
 
 `goco collect-period JJJJ-MM|JJJJ` and the interactive "Ganzes Jahr" entries run Gmail and every configured Google Drive folder concurrently through the existing Runner, DriveCollector and DocumentStore (serialized duplicate check). Source times select the period and never become invoice dates; Drive files without a time are checked and reported. Suite: 790 passed / 1 unchanged skip. Live acceptance: see [the implementation ledger](../implementation-progress.md). ZIP export and bank reconciliation remain deferred.
+
+## Collection summary corrections and period ZIP export — closed 15 December 2026
+
+Outcome counting normalized (one failure per mailbox and month with affected services, Gmail non-receipts listed, unchanged Drive files counted by their earlier result, failure diagnostics without exception text) and `export-period` / `collect-period --zip` added on top of the existing month folders. Final suite 799 passed / 1 unchanged skip; live November ZIP with 35 originals and no downloads. **Next: bank reconciliation, after its workflow is defined with the owner.**

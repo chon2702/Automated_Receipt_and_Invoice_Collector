@@ -29,8 +29,13 @@ def period_months(period, timezone, now=None):
     return [period]
 
 
+# Earlier Drive results that stay reviews when the unchanged file is not downloaded again.
+REVIEW_REASONS = {'service_unrecognized', 'ambiguous_vendor', 'document_type_unclear', 'pdf_text_unavailable',
+                  'pdf_encrypted_unsupported'}
+
+
 def category(item):
-    """The summary column of one outcome."""
+    """The summary column of one outcome; each file or message counts once."""
     if item['outcome'] in ('failed', 'auth_required'):
         return 'failed'
     if item['outcome'] == 'duplicate':
@@ -42,15 +47,36 @@ def category(item):
     if item['outcome'] == 'manual_required':
         return 'manual'
     if item['outcome'] == 'skipped' and item['reason'] == 'drive_unchanged':
-        return 'unchanged'
+        # Not downloaded again: counted by its earlier result, not as a second transfer.
+        return 'review' if (item.get('details') or {}).get('previous_reason') in REVIEW_REASONS else 'not_receipt'
     return 'not_receipt'
 
 
+def failure_key(item, index):
+    """One mailbox-level failure is recorded per affected service but counted once."""
+    details = item.get('details') or {}
+    if details.get('scope') == 'mailbox':
+        return ('mailbox', details.get('mailbox_id'), details.get('month'), item['reason'])
+    return ('item', index)
+
+
 def tally(outcomes):
-    counts = dict.fromkeys(('new', 'archived', 'review', 'not_receipt', 'unchanged', 'manual', 'failed'), 0)
-    for item in outcomes:
-        counts[category(item)] += 1
+    counts = dict.fromkeys(('new', 'archived', 'review', 'not_receipt', 'manual', 'failed'), 0)
+    failures = set()
+    for index, item in enumerate(outcomes):
+        kind = category(item)
+        if kind == 'failed':
+            key = failure_key(item, index)
+            if key in failures:
+                continue
+            failures.add(key)
+        counts[kind] += 1
     return counts
+
+
+def affected_services(outcomes):
+    return sorted({item['account_id'] for item in outcomes
+                   if category(item) == 'failed' and item['account_id']})
 
 
 @dataclass
@@ -67,6 +93,15 @@ class SourceResult:
     @property
     def counts(self):
         return tally(self.outcomes)
+
+    @property
+    def affected_services(self):
+        return affected_services(self.outcomes)
+
+    @property
+    def error_types(self):
+        return sorted({(item.get('details') or {}).get('error_type') for item in self.outcomes
+                       if category(item) == 'failed'} - {None})
 
 
 @dataclass
@@ -160,9 +195,12 @@ class PeriodCollector:
             work(result, *args)
         except Exception as error:  # one source failing never stops the other
             result.status = 'failed'
-            result.reason = str(error) or type(error).__name__
-            result.outcomes.append(dict(account_id='', outcome='failed', reason=result.reason,
-                                        document_id=None, review_id=None, details={'source': result.source}))
+            from goco.models.integrations.mail.auth import AuthRequired
+            # Stable codes only: other exception messages may contain paths, URLs or search terms.
+            result.reason = str(error) if isinstance(error, AuthRequired) else 'collection_failed'
+            result.outcomes.append(dict(account_id='', outcome='failed', reason=result.reason, document_id=None,
+                                        review_id=None, details={'source': result.source,
+                                                                 'error_type': type(error).__name__}))
             return
         failures = [item for item in result.outcomes if item['outcome'] in ('failed', 'auth_required')]
         if failures and result.status == 'completed':
@@ -192,6 +230,7 @@ class PeriodCollector:
 
     def _drive(self, result, window):
         from goco.controller.drive import DriveCollector
+        from goco.models.integrations.drive import DriveError
         result.status = 'completed'
         stats = {}
         failures = []
@@ -207,10 +246,12 @@ class PeriodCollector:
                                            client=self.drive_clients.get(mailbox['id']))
                 summary, mailbox_stats = collector.collect(window, on_progress=self.drive_progress)
             except Exception as error:
-                reason = str(error) or type(error).__name__
+                # Drive errors carry stable codes; anything else is reported by its class only.
+                reason = str(error) if isinstance(error, DriveError) else 'collection_failed'
                 failures.append(reason)
                 result.outcomes.append(dict(account_id='', outcome='failed', reason=reason, document_id=None,
-                                            review_id=None, details={'source': DRIVE, 'mailbox_id': mailbox['id']}))
+                                            review_id=None, details={'source': DRIVE, 'mailbox_id': mailbox['id'],
+                                                                     'error_type': type(error).__name__}))
                 continue
             result.outcomes.extend(summary.outcomes)
             result.run_ids.append(summary.run_id)

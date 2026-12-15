@@ -86,11 +86,15 @@ def period_summary_lines(summary, reason_text=lambda reason: reason):
             continue
         lines.append(f'{name}: {status}' + (f' – {reason_text(result.reason)}' if result.reason else ''))
         lines.append('  ' + _count_line(result.counts))
+        affected = result.affected_services
+        if affected:
+            kinds = ', '.join(result.error_types)
+            lines.append(f'  Betroffene Dienste: {len(affected)}' + (f' (Fehlerart: {kinds})' if kinds else ''))
         stats = result.stats
         if stats:
             lines.append(f"  {stats.get('files', 0)} PDF-Dateien im Ordner, davon {stats.get('outside_period', 0)} "
-                         f"außerhalb des Zeitraums, {stats.get('downloaded', 0)} heruntergeladen, "
-                         f"{stats.get('unchanged', 0)} unverändert übersprungen")
+                         f"außerhalb des Zeitraums; im Zeitraum {stats.get('downloaded', 0)} heruntergeladen und "
+                         f"{stats.get('unchanged', 0)} unverändert aus früheren Läufen übernommen")
             if stats.get('period_unknown'):
                 lines.append(f"  {stats['period_unknown']} Datei(en) ohne Drive-Zeitangabe: Zeitraum unbekannt, "
                              'trotzdem geprüft')

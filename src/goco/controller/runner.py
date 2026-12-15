@@ -21,6 +21,22 @@ from goco.models.persistence.storage import atomic_json
 from goco.models.documents.pdf_text import PdfAdmissionError, safe_details
 
 
+def failure_details(error, mailbox_id, month):
+    """Diagnostics for an unexpected failure: error class and OS error number only.
+
+    Exception messages can contain URLs, paths or search terms, so they are not stored.
+    """
+    details = {'scope': 'mailbox', 'mailbox_id': mailbox_id, 'month': month, 'error_type': type(error).__name__}
+    cause = error.__cause__ or error.__context__
+    if cause is not None:
+        details['cause_type'] = type(cause).__name__
+    for key in ('errno', 'winerror'):
+        value = getattr(error, key, None)
+        if isinstance(value, int):
+            details[key] = value
+    return details
+
+
 class Runner:
     def __init__(self, config, clients, store, progress=None, fetcher=None, mailbox_errors=None):
         self.config = config
@@ -223,6 +239,9 @@ class Runner:
                                    'pdf_validation':item.pdf_validation,'candidate_account_ids':sorted(set(item.account_ids) or usable_names)})
                             for selected_id in affected:success[selected_id]=False
                         continue
+                    if item.reason == 'no_invoice_feature' and not item.account_ids:
+                        record('', 'skipped', item.reason, details=message_details(message, item.part))
+                        continue
                     if not targets:
                         continue
                     attachment_ref = attachment_source(mailbox_id, message, item.part)
@@ -368,8 +387,11 @@ class Runner:
                     'gmail_retry_exhausted', 'gmail_response_too_large', 'gmail_network_failed',
                 }:
                     reason = str(exc)
+                # One mailbox-level failure, recorded for every affected service so each scope stays visible.
+                details = failure_details(exc, mailbox_id, request.month)
                 for account_id in sorted(usable):
-                    record(account_id, 'auth_required' if isinstance(exc, AuthRequired) else 'failed', reason)
+                    record(account_id, 'auth_required' if isinstance(exc, AuthRequired) else 'failed', reason,
+                           details=details)
                     success[account_id] = False
             except KeyboardInterrupt:
                 interrupted = True

@@ -222,3 +222,69 @@ def test_cli_rejects_unclear_period_in_german(config_file, capsys):
     setup(config_file)
     assert main(['--config', str(config_file), 'collect-period', 'Oktober']) == 2
     assert 'Zeitraum bitte als Monat' in capsys.readouterr().err
+
+
+# Summary corrections from the live acceptance.
+
+from test_drive import TERMS, UNKNOWN
+from test_pdf_classification import pdf
+
+TIMETABLE = pdf(['Stundenplan Wintersemester', 'Montag 08:00 Mathematik', 'Dienstag 10:00 Physik'])
+
+
+def test_one_mailbox_failure_counts_once_and_keeps_every_service_visible(config_file):
+    cfg, store = setup(config_file)
+
+    class Offline(FakeGmail):
+        def list_messages(self, query, page_token=None):
+            raise ConnectionResetError(10054, 'https://gmail.googleapis.com/?q=secret-search-term')
+
+    summary = collector(cfg, store, Offline([]), drive_files()).collect('2026-10')
+    gmail = summary.sources['gmail']
+    assert gmail.status == 'failed' and gmail.counts['failed'] == 1
+    assert gmail.affected_services == sorted(a['id'] for a in cfg.accounts if a['collection'] == 'gmail')
+    assert gmail.error_types == ['ConnectionResetError']
+    details = next(o['details'] for o in gmail.outcomes if o['outcome'] == 'failed')
+    assert details['errno'] == 10054 and details['scope'] == 'mailbox' and details['mailbox_id'] == 'mail'
+    assert 'secret-search-term' not in repr(gmail.outcomes)
+
+
+def test_checked_non_receipt_pdfs_are_counted_for_gmail_and_drive(config_file):
+    cfg, store = setup(config_file)
+    gmail = FakeGmail([raw_message('m1', 'school@example.test', 'Plan', [pdf_part('plan.pdf', TIMETABLE)],
+                                   received=OCTOBER)])
+    drive = drive_files(('f-plan', 'plan.pdf', TIMETABLE, '2026-10-02T08:00:00Z'))
+    summary = collector(cfg, store, gmail, drive).collect('2026-10')
+    assert summary.sources['gmail'].counts['not_receipt'] == 1
+    assert summary.sources['google_drive'].counts['not_receipt'] == 1
+    assert not store.documents()
+
+
+def test_unchanged_drive_files_keep_their_earlier_result_without_download(config_file):
+    cfg, store = setup(config_file)
+    files = (('f-terms', 'agb.pdf', TERMS, '2026-10-02T08:00:00Z'),
+             ('f-unknown', 'BR-1015.pdf', UNKNOWN, '2026-10-02T08:00:00Z'),
+             ('f-miro', 'scan.pdf', MIRO, '2026-10-02T08:00:00Z'))
+    first = collector(cfg, store, FakeGmail([]), drive_files(*files)).collect('2026-10')
+    reviews = len(list((store.root / 'review').glob('*.json')))
+    drive = drive_files(*files)
+    again = collector(cfg, store, FakeGmail([]), drive).collect('2026-10')
+    counts = again.sources['google_drive'].counts
+    assert first.sources['google_drive'].counts == {**counts, 'new': 1, 'archived': 0}
+    assert (counts['archived'], counts['review'], counts['not_receipt'], counts['new']) == (1, 1, 1, 0)
+    assert drive.downloads == [] and again.sources['google_drive'].stats['unchanged'] == 3
+    assert len(list((store.root / 'review').glob('*.json'))) == reviews  # no second review file
+
+
+def test_unexpected_drive_error_is_reported_by_class_without_its_message(config_file):
+    cfg, store = setup(config_file)
+
+    class Exploding(FakeDrive):
+        def pdf_files(self, folder_id):
+            raise RuntimeError('C:/Users/private/path token=abc')
+
+    summary = collector(cfg, store, gmail_with(), Exploding({FOLDER_ID: []}, {})).collect('2026-10')
+    drive = summary.sources['google_drive']
+    assert drive.status == 'failed' and drive.reason == 'collection_failed'
+    assert drive.error_types == ['RuntimeError'] and 'private' not in repr(drive.outcomes)
+    assert summary.sources['gmail'].counts['new'] == 1

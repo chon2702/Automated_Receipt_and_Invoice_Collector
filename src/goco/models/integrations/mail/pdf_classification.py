@@ -166,6 +166,8 @@ def pdf_decisions(message, accounts, decisions, fetch_attachment, maximum, selec
             continue
         previous = by_part.get(id(part))
         if re.search(r'(?i)kreditkartenabrechnung|bank[_ -]statement', part['filename']):
+            # Checked and not a receipt: listed like any other non-receipt PDF.
+            result.append(AttachmentDecision(part, (), None, 'no_invoice_feature'))
             continue
         try:
             content, _ = attachment_content(message, part, cached_fetch, maximum)
@@ -173,8 +175,8 @@ def pdf_decisions(message, accounts, decisions, fetch_attachment, maximum, selec
             result.append(AttachmentDecision(part, previous.account_ids if previous else (), None, 'invalid_message_or_attachment'))
             continue
         decision = resolve_pdf(message, part, accounts, previous, content, inspect)
-        if decision:
-            result.append(decision)
+        # A readable PDF without any invoice wording is a checked non-receipt, not a silent drop.
+        result.append(decision or AttachmentDecision(part, (), None, 'no_invoice_feature'))
     return result, cached_fetch
 
 def classify_candidate(candidate, message, accounts, inspect=None):

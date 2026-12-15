@@ -1,5 +1,13 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## One-click month or year collection — 15 December 2026
+
+- `controller/collect_period.py::PeriodCollector` runs the existing Gmail `Runner` (each month of the period) and `DriveCollector` (period window) in two threads; `GuidedCollect` (interactive start, now also "Ganzes Jahr") and the new CLI `collect-period JJJJ-MM|JJJJ` use it. No second pipeline, no new dependency or schema.
+- `DocumentStore` holds an `RLock` around ingest, monthly export and the PDF cache, so concurrent discovery of the same bytes creates one original (test fails without the lock).
+- Drive period filter by `createdTime`/`modifiedTime`; outside files are counted and not downloaded, files without a time are processed and reported as period unknown. No source time is written as an invoice date.
+- Combined German summary per source plus distinct new originals; one source failing (exception, sign-in, network) leaves the other running and makes the exit code 1.
+- Tests: `tests/test_collect_period.py` (13: month, year, real concurrency via barrier, simultaneous duplicate, parallel ingest, repeat run, either source failing, missing Drive sign-in, CLI). Interactive tests updated for the new menu entries.
+
 ## Milestone closed: Gmail and Google Drive collection — 15 December 2026
 
 Accepted by the owner: live 2026 Gmail collection, review categories, Miro, Google Drive folder source and duplicate detection. Final suite: **777 passed, 1 unchanged skip**.

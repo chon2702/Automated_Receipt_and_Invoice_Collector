@@ -122,7 +122,7 @@ class DriveClient:
         token = None
         while True:
             params = {'q': f"'{folder_id}' in parents and trashed = false",
-                      'fields': 'nextPageToken,files(id,name,mimeType,md5Checksum,size,modifiedTime)',
+                      'fields': 'nextPageToken,files(id,name,mimeType,md5Checksum,size,createdTime,modifiedTime)',
                       'pageSize': 1000, 'supportsAllDrives': 'true', 'includeItemsFromAllDrives': 'true'}
             if token:
                 params['pageToken'] = token

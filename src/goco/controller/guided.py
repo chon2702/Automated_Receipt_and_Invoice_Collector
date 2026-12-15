@@ -91,20 +91,55 @@ def authorize(mailbox):
     login(mailbox, CredentialStore())
 
 
+DRIVE_LOGIN_REASONS = frozenset({'drive_login_required', 'credential_refresh_failed', 'mailbox_identity_mismatch'})
+
+
+def connect_drive(config, interactive=True, on_login=lambda mailbox: None, on_error=lambda mailbox, reason: None):
+    """Drive clients for every mailbox with a folder link; failures are returned per mailbox."""
+    from goco.controller.drive import make_drive_client
+    from goco.models.integrations.mail.auth import DRIVE_READONLY
+    clients, errors = {}, {}
+    for mailbox in config.mailboxes:
+        if not mailbox.get('drive_folder_url'):
+            continue
+        try:
+            try:
+                clients[mailbox['id']] = make_drive_client(mailbox)
+            except AuthRequired as error:
+                if not interactive or str(error) not in DRIVE_LOGIN_REASONS:
+                    raise
+                require_oauth_client(mailbox)
+                on_login(mailbox)
+                login(mailbox, CredentialStore(), scope=DRIVE_READONLY)
+                clients[mailbox['id']] = make_drive_client(mailbox)
+        except AuthRequired as error:
+            errors[mailbox['id']] = str(error)
+        except Exception:
+            errors[mailbox['id']] = 'drive_connection_failed'
+        if mailbox['id'] in errors:
+            on_error(mailbox, errors[mailbox['id']])
+    return clients, errors
+
+
 @dataclass(frozen=True)
 class GuidedCollect:
-    """Collect one month for all accounts, signing in to Gmail first when needed."""
+    """Collect one month (YYYY-MM) or year (YYYY) for all accounts from Gmail and Google Drive.
+
+    Signs in first where needed; both sources then run concurrently.
+    """
     month: str
     on_login: Callable = lambda mailbox: None
     progress: Callable | None = None
     on_mailbox_error: Callable = lambda mailbox, reason: None
+    on_drive_login: Callable = lambda mailbox: None
+    on_drive_error: Callable = lambda mailbox, reason: None
+    drive_progress: Callable | None = None
 
     def execute(self, context):
-        from goco.controller.runner import Runner
+        from goco.controller.collect_period import PeriodCollector, period_months
 
         config = context.config
-        parse_month(self.month, config.timezone)
-        selected = tuple(account['id'] for account in config.accounts)
+        period_months(self.month, config.timezone)
         mailbox_ids = list(dict.fromkeys(account['mailbox_id'] for account in config.accounts
                                          if account['collection'] == 'gmail'))
         with WriterLock(config.state_dir):
@@ -126,12 +161,11 @@ class GuidedCollect:
                     reason = str(error)
                     mailbox_errors[mailbox_id] = reason
                     self.on_mailbox_error(mailbox, reason)
-            runner = Runner(config, clients, context.store, progress=self.progress,
-                            mailbox_errors=mailbox_errors)
-            summary = runner.collect(CollectRequest(self.month, selected))
-        failed = summary.interrupted or any(
-            item['outcome'] in ('failed', 'auth_required') for item in summary.outcomes)
-        return CommandResult(summary, int(failed))
+            drive_clients, drive_errors = connect_drive(config, True, self.on_drive_login, self.on_drive_error)
+            collector = PeriodCollector(config, context.store, clients, mailbox_errors, drive_clients, drive_errors,
+                                        progress=self.progress, drive_progress=self.drive_progress)
+            summary = collector.collect(self.month)
+        return CommandResult(summary, int(summary.failed))
 
 
 def prepare_manager_profile(config_path):

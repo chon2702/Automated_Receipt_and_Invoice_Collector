@@ -6,6 +6,8 @@ storage as a Gmail attachment. Unchanged files that were already processed are
 not downloaded again.
 """
 from dataclasses import asdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import hashlib
 import json
 import re
@@ -42,6 +44,25 @@ def folder_link(mailbox):
 def file_version(item):
     """Content identity Drive reports without a download."""
     return item.get('md5Checksum') or f"{item.get('modifiedTime', '')}:{item.get('size', '')}"
+
+
+def file_months(item, window, timezone):
+    """Months of the Drive timestamps (upload or change) that fall into the window.
+
+    None means Drive reported no usable timestamp, so the period is unknown. These
+    are file times, never invoice dates.
+    """
+    stamps = []
+    for key in ('createdTime', 'modifiedTime'):
+        try:
+            stamps.append(datetime.fromisoformat(str(item[key]).replace('Z', '+00:00')))
+        except (KeyError, ValueError):
+            continue
+    if not stamps:
+        return None
+    start, end = window
+    zone = ZoneInfo(timezone)
+    return sorted({s.astimezone(zone).strftime('%Y-%m') for s in stamps if start <= s.timestamp() < end})
 
 
 class DriveCollector:
@@ -82,7 +103,10 @@ class DriveCollector:
             pass
         return {'schema_version': 1, 'folder_id': folder_id, 'files': {}}
 
-    def collect(self):
+    def collect(self, window=None, on_progress=None):
+        """Collect PDFs of the folder; with window=(start_epoch, end_epoch) only files whose
+        Drive upload or change time falls into it. Files without a Drive time are processed
+        and counted as period_unknown instead of being dropped."""
         link, folder_id = folder_link(self.mailbox)
         client = self._client()
         client.folder(folder_id)
@@ -93,7 +117,7 @@ class DriveCollector:
         known_sources = {s.get('origin_id'): (doc.document_id, doc.account_id) for doc in self.store.documents()
                          for s in doc.sources if s.get('method') == METHOD}
         started, outcomes, files = utcnow(), [], client.pdf_files(folder_id)
-        stats = {'files': len(files), 'downloaded': 0, 'unchanged': 0}
+        stats = {'files': len(files), 'downloaded': 0, 'unchanged': 0, 'outside_period': 0, 'period_unknown': 0}
 
         def record(account, kind, reason, document=None, source=None, details=None):
             outcome = CollectionOutcome(account, kind, reason, document, details=details)
@@ -112,6 +136,18 @@ class DriveCollector:
                 origin = f'{folder_id}:{file_id}:{version}'
                 source = SourceRef(METHOD, origin, mailbox_id=self.mailbox['id'], attachment_id=file_id)
                 details = {'filename': name, 'drive_folder_path': item['folder_path'], 'drive_file_id': file_id}
+                if window is not None:
+                    months = file_months(item, window, self.config.timezone)
+                    if months == []:
+                        stats['outside_period'] += 1
+                        continue
+                    if months is None:
+                        stats['period_unknown'] += 1
+                        details['drive_period'] = 'unknown'
+                    else:
+                        details['drive_month'] = months[0]
+                if on_progress:
+                    on_progress(stats)
                 previous = state['files'].get(file_id)
                 if origin in known_sources:
                     stats['unchanged'] += 1
@@ -151,6 +187,8 @@ class DriveCollector:
         raw = asdict(summary)
         raw['counts'] = summary.counts
         raw['source'] = {'method': METHOD, 'mailbox_id': self.mailbox['id'], 'folder_id': folder_id}
+        if window is not None:
+            raw['source']['window'] = list(window)
         atomic_json(self.store.root / 'runs' / (summary.run_id + '.json'), raw)
         return summary, stats
 

@@ -53,3 +53,50 @@ def _detail_lines(outcomes, products=None):
         else:
             lines.append('    Für diesen älteren Abruf sind keine E-Mail-Details gespeichert.')
     return lines
+
+
+MONTHS_DE = ('Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September',
+             'Oktober', 'November', 'Dezember')
+SOURCE_NAMES = {'gmail': 'Gmail', 'google_drive': 'Google Drive'}
+SOURCE_STATUS = {'completed': 'abgeschlossen', 'partial': 'teilweise abgeschlossen',
+                 'failed': 'fehlgeschlagen', 'not_configured': 'nicht eingerichtet'}
+
+
+def period_label(period, months):
+    if len(period) == 4:
+        last = months[-1]
+        until = '' if last.endswith('-12') else f' (bis {MONTHS_DE[int(last[5:]) - 1]})'
+        return f'Jahr {period}{until}'
+    return f'{MONTHS_DE[int(period[5:]) - 1]} {period[:4]}'
+
+
+def _count_line(counts):
+    return (f"neu gespeichert {counts['new']} · bereits im Archiv {counts['archived']} · "
+            f"zur Prüfung {counts['review']} · kein Beleg {counts['not_receipt']} · Fehler {counts['failed']}")
+
+
+def period_summary_lines(summary, reason_text=lambda reason: reason):
+    """German combined summary of a month or year collection from Gmail and Google Drive."""
+    lines = [f'Zeitraum: {period_label(summary.period, summary.months)}']
+    for source, result in summary.sources.items():
+        name = SOURCE_NAMES.get(source, source)
+        status = SOURCE_STATUS.get(result.status, result.status)
+        if result.status == 'not_configured':
+            lines.append(f'{name}: {status}')
+            continue
+        lines.append(f'{name}: {status}' + (f' – {reason_text(result.reason)}' if result.reason else ''))
+        lines.append('  ' + _count_line(result.counts))
+        stats = result.stats
+        if stats:
+            lines.append(f"  {stats.get('files', 0)} PDF-Dateien im Ordner, davon {stats.get('outside_period', 0)} "
+                         f"außerhalb des Zeitraums, {stats.get('downloaded', 0)} heruntergeladen, "
+                         f"{stats.get('unchanged', 0)} unverändert übersprungen")
+            if stats.get('period_unknown'):
+                lines.append(f"  {stats['period_unknown']} Datei(en) ohne Drive-Zeitangabe: Zeitraum unbekannt, "
+                             'trotzdem geprüft')
+    counts = summary.counts
+    lines.append(f'Gesamt: {summary.new_documents} neue Originale · bereits im Archiv {counts["archived"]} · '
+                 f'zur Prüfung {counts["review"]} · kein Beleg {counts["not_receipt"]} · Fehler {counts["failed"]}')
+    lines.append('Hinweis: Der Zeitraum richtet sich nach dem E-Mail-Eingang bzw. dem Hochladen/Ändern in '
+                 'Google Drive, nicht nach dem Rechnungsdatum.')
+    return lines

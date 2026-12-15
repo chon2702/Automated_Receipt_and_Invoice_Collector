@@ -246,6 +246,27 @@ class SetDriveFolder:
 
 
 @dataclass(frozen=True)
+class CollectPeriod:
+    """One collection for a month (YYYY-MM) or year (YYYY): Gmail and Google Drive concurrently.
+
+    No browser opens here; missing sign-ins are reported per source and the other source continues.
+    """
+    period: str
+
+    def execute(self, context):
+        from goco.controller.collect_period import PeriodCollector, period_months
+        from goco.controller.guided import connect_drive
+
+        config = context.config
+        period_months(self.period, config.timezone)
+        with WriterLock(config.state_dir):
+            drive_clients, drive_errors = connect_drive(config, interactive=False)
+            summary = PeriodCollector(config, context.store, drive_clients=drive_clients,
+                                      drive_errors=drive_errors).collect(self.period)
+        return CommandResult(summary, int(summary.failed))
+
+
+@dataclass(frozen=True)
 class DriveLogin:
     mailbox_id: str | None = None
 

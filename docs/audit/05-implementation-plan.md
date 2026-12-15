@@ -586,3 +586,7 @@ Product validation result: **740 passed / 1 unchanged skip in 248.88 seconds**; 
 ## Gmail and Google Drive collection — closed 15 December 2026
 
 Accepted by the owner: live 2026 Gmail collection (27 originals, zero download failures, zero new originals on repeat), review categories, Miro, Google Drive folder source (678 new originals from 960 PDFs, repeat run downloads only non-final files) and duplicate detection. Evidence and limits are in [the implementation ledger](../implementation-progress.md). Final suite: 777 passed / 1 unchanged skip. **Next milestone: one-click annual receipt collection.** A3, OCR and bank reconciliation remain deferred.
+
+## One-click month or year collection — implemented 15 December 2026
+
+`goco collect-period JJJJ-MM|JJJJ` and the interactive "Ganzes Jahr" entries run Gmail and every configured Google Drive folder concurrently through the existing Runner, DriveCollector and DocumentStore (serialized duplicate check). Source times select the period and never become invoice dates; Drive files without a time are checked and reported. Suite: 790 passed / 1 unchanged skip. Live acceptance: see [the implementation ledger](../implementation-progress.md). ZIP export and bank reconciliation remain deferred.

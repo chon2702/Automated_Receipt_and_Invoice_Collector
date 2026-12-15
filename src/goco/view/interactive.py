@@ -110,6 +110,11 @@ def explain(reason):
                                    'Erneut starten; bleibt der Fehler, den Code an den Ansprechpartner melden.'))
 
 
+def _drive_reason(reason):
+    from .cli import DRIVE_MESSAGES
+    return DRIVE_MESSAGES.get(reason) or explain(reason)[0]
+
+
 def _plural(count, one, many):
     return f'{count} {one if count == 1 else many}'
 
@@ -349,20 +354,26 @@ def _run(console, config_path, today, opener):
 
 def _collect_month(console, config_path, today, opener, info):
     while True:
-        choice = console.choose('Für welchen Monat sollen die Belege abgerufen werden?',
-                                [month_label(month) for month in info.months] + ['E-Mail-Konten verwalten'])
+        # The newest closed month is December of last year only in January.
+        current = int(info.months[0][:4]) + info.months[0].endswith('-12') if info.months else None
+        years = [str(current), str(current - 1)] if current else []
+        periods = list(info.months) + years
+        choice = console.choose('Für welchen Zeitraum sollen die Belege abgerufen werden?',
+                                [month_label(month) for month in info.months]
+                                + [f'Ganzes Jahr {y}' for y in years] + ['E-Mail-Konten verwalten'])
         if choice is None:
             console.write('Abgebrochen. Es wurde nichts abgerufen.')
             return 0
-        if choice < len(info.months):
+        if choice < len(periods):
             break
         _manage_mailboxes(console, config_path)
         info = start_info(config_path, today)
         console.write('Eingerichtete Gmail-Konten: ' + ', '.join(info.addresses))
-    month = info.months[choice]
-    output_dir = info.documents_dir.parent / month
+    month = periods[choice]
+    is_year = len(month) == 4
+    output_dir = info.documents_dir.parent if is_year else info.documents_dir.parent / month
     console.write()
-    console.write(f'Monat:       {month_label(month)}')
+    console.write(f'Zeitraum:    Ganzes Jahr {month}' if is_year else f'Monat:       {month_label(month)}')
     console.write(f'Zielordner:  {output_dir}')
     console.write()
     if console.choose('Wie möchten Sie fortfahren?', ['Abruf starten', 'Beenden']) != 0:
@@ -384,13 +395,23 @@ def _collect_month(console, config_path, today, opener, info):
             _show_missing_oauth_client(console, [Path(mailbox['oauth_client_file'])])
         console.write('Die übrigen eingerichteten Postfächer werden weiter verarbeitet.')
 
+    def on_drive_login(mailbox):
+        console.write()
+        console.write(f'Google-Drive-Anmeldung für {mailbox.get("drive_account") or mailbox["address"]} erforderlich.')
+        console.write('Der Browser öffnet sich jetzt. Bitte dem Lesezugriff auf Google Drive zustimmen.')
+
+    def on_drive_error(mailbox, reason):
+        console.write()
+        console.write(f'Google Drive: {_drive_reason(reason)} Gmail wird trotzdem abgerufen.')
+
     def progress(mailbox_id, checked):
         console.status(f'  Abruf läuft … {_plural(checked, "E-Mail", "E-Mails")} geprüft' if checked
                        else '  Abruf läuft … Gmail wird durchsucht')
 
     console.write()
     console.status('  Abruf wird vorbereitet …')
-    result = dispatch(config_path, GuidedCollect(month, on_login, progress, on_mailbox_error))
+    result = dispatch(config_path, GuidedCollect(month, on_login, progress, on_mailbox_error,
+                                                 on_drive_login, on_drive_error))
     console.write()
     console.write()
     if result.error is not None:
@@ -401,7 +422,11 @@ def _collect_month(console, config_path, today, opener, info):
         console.write(f'Nächster Schritt: {step}')
     else:
         rows = result.data.account_results
-        console.write(f'Ergebnis für {month_label(month)}:')
+        from .diagnostics import period_summary_lines
+        for line in period_summary_lines(result.data, lambda reason: _drive_reason(reason)):
+            console.write(line)
+        console.write()
+        console.write(f'Ergebnis für {"das Jahr " + month if is_year else month_label(month)}:')
         width = max(len(info.products.get(row['account_id'], row['account_id'])) for row in rows)
         for row in rows:
             name = info.products.get(row['account_id'], row['account_id'])

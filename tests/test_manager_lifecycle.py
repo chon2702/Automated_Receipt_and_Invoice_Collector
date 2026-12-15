@@ -257,7 +257,7 @@ def test_full_install_oauth_all_services_restart_and_update(installation):
     # returned by either mailbox. The second account is still independently authorized.
     setup['inbox'].messages.clear()
     # Add a second authorized mailbox. Its empty inbox is a successful no-match scan.
-    sequence = chr(10).join(['13','1',SECOND,'3','1','1','3'])+chr(10)
+    sequence = chr(10).join(['15','1',SECOND,'3','1','1','3'])+chr(10)
     code, fifth = start(sequence, config=updated)
     assert code == 0, fifth
     config = load_config(setup['profile'])

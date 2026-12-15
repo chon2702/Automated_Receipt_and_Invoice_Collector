@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import uuid
 from goco.models import StoredDocument, CollectionOutcome, MAX_BYTES, parse_month, utcnow
 from goco.models.documents.validation import validate_content, metadata_valid, confined, expectation_matches
@@ -79,29 +80,36 @@ class DocumentStore:
         self.root=Path(root).resolve();self.index=index;self.maximum=maximum
         self._pdf_cache=OrderedDict()
         self._pdf_operation_depth=0
+        # Gmail and Drive can collect concurrently in one process: the duplicate
+        # check and the write of a new original must happen as one step.
+        self._lock=threading.RLock()
 
     @contextmanager
     def pdf_operation(self):
-        self._pdf_operation_depth+=1
+        with self._lock:
+            self._pdf_operation_depth+=1
         try:
             yield
         finally:
-            self._pdf_operation_depth-=1
-            if not self._pdf_operation_depth:
-                self._pdf_cache.clear()
+            with self._lock:
+                self._pdf_operation_depth-=1
+                if not self._pdf_operation_depth:
+                    self._pdf_cache.clear()
 
     def assess_pdf(self, content):
         key=(hashlib.sha256(content).hexdigest(),len(content),pdf_text.POLICY,pdf_text.PARSER_VERSION)
-        if self._pdf_operation_depth and key in self._pdf_cache:
-            self._pdf_cache.move_to_end(key)
-            return deepcopy(self._pdf_cache[key])
+        with self._lock:
+            if self._pdf_operation_depth and key in self._pdf_cache:
+                self._pdf_cache.move_to_end(key)
+                return deepcopy(self._pdf_cache[key])
         result=pdf_text.inspect_pdf(content)
         if not pdf_text._valid_result(result,content):
             result=pdf_text.base_assessment(content)
             result['reason']='pdf_worker_failed'
-        if self._pdf_operation_depth and result['structure']!='inconclusive':
-            self._pdf_cache[key]=deepcopy(result)
-            while len(self._pdf_cache)>16:self._pdf_cache.popitem(last=False)
+        with self._lock:
+            if self._pdf_operation_depth and result['structure']!='inconclusive':
+                self._pdf_cache[key]=deepcopy(result)
+                while len(self._pdf_cache)>16:self._pdf_cache.popitem(last=False)
         return result
 
     def documents(self):
@@ -116,6 +124,10 @@ class DocumentStore:
         return None
 
     def ingest(self, candidate):
+        with self._lock:
+            return self._ingest(candidate)
+
+    def _ingest(self, candidate):
         slug(candidate.account_id,'account_id');slug(candidate.vendor_id,'vendor_id')
         extension=Path(candidate.original_filename).suffix.lower()
         validate_content(candidate.content,extension,candidate.document_type,self.maximum)
@@ -163,6 +175,10 @@ class DocumentStore:
         return CollectionOutcome(candidate.account_id,'review_required' if needs_review else 'saved',reason,ident,details=details)
 
     def export_month(self, month, document_ids):
+        with self._lock:
+            return self._export_month(month, document_ids)
+
+    def _export_month(self, month, document_ids):
         """Publish original bytes for this collection month, including prior duplicates.
 
         These output copies carry no metadata sidecars and create no additional

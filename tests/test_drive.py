@@ -109,10 +109,10 @@ def test_collect_saves_new_receipts_in_service_folders_and_skips_unchanged(confi
     assert reasons['BR-1015.pdf'] == 'service_unrecognized' and reasons['agb.pdf'] == 'unrelated_pdf'
     review = next(o for o in summary.outcomes if o['reason'] == 'service_unrecognized')
     assert review['review_id'] and (store.root / 'review' / (review['review_id'] + '.json')).exists()
-    assert stats == {'files': 4, 'downloaded': 4, 'unchanged': 0}
+    assert stats == {'files': 4, 'downloaded': 4, 'unchanged': 0, 'outside_period': 0, 'period_unknown': 0}
 
     again, stats = DriveCollector(cfg, store, 'mail', FakeDrive(tree, files)).collect()
-    assert stats == {'files': 4, 'downloaded': 0, 'unchanged': 4}
+    assert stats == {'files': 4, 'downloaded': 0, 'unchanged': 4, 'outside_period': 0, 'period_unknown': 0}
     assert {d.document_id for d in store.documents()} == {d.document_id for d in docs.values()}
     assert {o['reason'] for o in again.outcomes} == {'drive_unchanged'}
 

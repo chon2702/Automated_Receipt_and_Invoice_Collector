@@ -77,6 +77,24 @@ For link-notice rules, dry run retrieves message metadata only and shows potenti
 
 PDF/XML originals are preserved unchanged. File content has basic type/security checks, not full invoice authenticity or accounting validation. Maximum file size is 25 MiB and can be lowered by configuration. `.eml` can be manually preserved only with `--type unknown`; the message does not become an invoice or automatically extract its attachments. Import an actual attachment separately when needed.
 
+## Month or year in one action (Gmail and Google Drive)
+
+`goco collect-period 2026-11` collects one month, `goco collect-period 2026` the whole year up to the
+current month. The interactive start offers the last twelve months and the current and previous year.
+Gmail (all mailboxes, month by month through the existing Runner) and every configured Google Drive
+folder (`DriveCollector`) run concurrently in one process under the existing writer lock. Both use the
+same classifier and `DocumentStore`; the store serializes its duplicate check and the write of a new
+original, so a receipt both sources find at the same moment is stored once with two sources. A failing
+source (sign-in, network, folder access) is reported in the summary and the other source finishes.
+
+Period selection uses source times only: Gmail receipt time, Drive upload or change time
+(`createdTime`/`modifiedTime`). Neither becomes an invoice date. Drive files outside the period are
+counted, not downloaded; Drive files without a usable time are still checked and counted as
+"Zeitraum unbekannt". Drive receipts are copied into `<archive>/<YYYY-MM>/` by their Drive month, like
+Gmail receipts by receipt month. The summary lists each source (new originals, already archived,
+review, not a receipt, errors) and a total of distinct new originals. No browser opens for
+`collect-period`; the interactive start signs in where needed. `drive collect` and `collect` remain.
+
 ## Sender-independent receipt collection
 
 Select the mailbox/services and collection month as before. Original providers, forwarded mail, colleagues and private senders use the same per-PDF recognition. Each attachment's filename and readable issuer/service content decide its service; sender rules cannot override that identity or assign every PDF in a mixed email to one provider. A provider name in the email alone is insufficient to save an unrelated document. Known receipt filenames can support no-text PDFs; no OCR is added.

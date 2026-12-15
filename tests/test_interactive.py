@@ -87,7 +87,7 @@ def test_start_shows_address_and_three_months_with_newest_preselected(manager, g
     code, out = start(manager, 'esc')
     assert code == 0
     assert 'Gmail-Konto: manager@example.org' in out
-    assert 'Für welchen Monat sollen die Belege abgerufen werden?' in out
+    assert 'Für welchen Zeitraum sollen die Belege abgerufen werden?' in out
     assert '  > Oktober 2026\n    September 2026\n    August 2026\n' in out
     assert 'Abgebrochen. Es wurde nichts abgerufen.' in out
     assert gmail['connect'] == []
@@ -296,7 +296,7 @@ def test_twelve_months_and_return_to_main_menu_after_collection(manager, gmail):
     assert code == 0
     assert 'November 2025' in out
     assert 'Oktober 2025' not in out
-    assert out.count('Für welchen Monat sollen die Belege abgerufen werden?') == 2
+    assert out.count('Für welchen Zeitraum sollen die Belege abgerufen werden?') == 2
     assert out.count('Hauptmenü') >= 3
     assert len(gmail['connect']) == 1
 
@@ -307,4 +307,4 @@ def test_failed_collection_can_return_to_main_menu(manager, gmail):
     code, out = start(manager, 'enter', 'enter', 'enter', 'esc')
     assert code == 0  # Explicitly left from the main menu after seeing the error.
     assert 'Mindestens ein Abruf ist fehlgeschlagen' in out
-    assert out.count('Für welchen Monat sollen die Belege abgerufen werden?') == 2
+    assert out.count('Für welchen Zeitraum sollen die Belege abgerufen werden?') == 2

@@ -8,7 +8,7 @@ import sys
 
 from ..controller import dispatch
 from ..controller.commands import (
-    Collect, DocumentFields, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
+    Collect, CollectPeriod, DocumentFields, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
     ListServices, Login, RebuildIndex, SetDriveFolder, Status, ValidateConfig, VerifyDocument,
 )
 from ..models import DOCUMENT_TYPES
@@ -178,6 +178,35 @@ def _render_drive_collection(data, args):
         print(safe_text(f'  {name} · {text}'))
 
 
+def _reason_text(reason):
+    from .interactive import explain
+    return DRIVE_MESSAGES.get(reason) or explain(reason)[0]
+
+
+def _period_command(args):
+    import re
+    if not re.fullmatch(r'[0-9]{4}(-(0[1-9]|1[0-2]))?', args.period):
+        raise ValueError('Zeitraum bitte als Monat (z. B. 2026-11) oder Jahr (z. B. 2026) angeben.')
+    return CollectPeriod(args.period)
+
+
+def _render_period(summary, args):
+    from .diagnostics import period_summary_lines, pdf_problem_lines
+    if args.format == 'json':
+        _render_json({'period': summary.period, 'months': summary.months, 'new_documents': summary.new_documents,
+                      'counts': summary.counts, 'outcomes': summary.outcomes,
+                      'sources': {name: {**asdict(result), 'counts': result.counts}
+                                  for name, result in summary.sources.items()}}, args)
+        return
+    for line in period_summary_lines(summary, _reason_text):
+        print(safe_text(line))
+    problems = pdf_problem_lines(summary.outcomes)
+    if problems:
+        print('PDF-Auswertung zur Prüfung:')
+        for line in problems:
+            print(safe_text(line))
+
+
 def _collect_command(args):
     if args.all:
         return Collect(args.month, 'all', None, args.dry_run)
@@ -264,6 +293,11 @@ def _parser():
     drive_collect.set_defaults(build=lambda args: DriveCollect(args.mailbox), render=_render_drive_collection)
     for command in (folder, drive_login, drive_collect, drive_check):
         command.add_argument('--mailbox')
+    period = sub.add_parser('collect-period', help='Belege eines Monats (JJJJ-MM) oder Jahres (JJJJ) '
+                                                  'aus Gmail und Google Drive gleichzeitig abrufen')
+    period.add_argument('period', help='z. B. 2026-11 oder 2026')
+    period.add_argument('--format', choices=['text', 'json'], default='text')
+    period.set_defaults(build=_period_command, render=_render_period)
     index = sub.add_parser('index').add_subparsers(dest='action', required=True)
     index.add_parser('rebuild').set_defaults(build=lambda args: RebuildIndex(), render=_render_json)
     return parser
@@ -295,7 +329,7 @@ def main(argv=None):
     result = dispatch(args.config, command)
     if result.error is None:
         args.render(result.data, args)
-    elif args.command == 'drive' and result.error in DRIVE_MESSAGES:
+    elif args.command in ('drive', 'collect-period') and result.error in DRIVE_MESSAGES:
         print(DRIVE_MESSAGES[result.error], file=sys.stderr)
     else:
         print(safe_text(result.error), file=sys.stderr)

@@ -150,7 +150,7 @@ def test_interactive_menu_adds_another_mailbox(profile, monkeypatch):
     add_mailbox(saved, 'first@gmail.com')
     monkeypatch.setattr(interactive, 'prepare_manager_profile', lambda path: saved)
     monkeypatch.setattr('builtins.input', lambda prompt: 'second@gmail.com')
-    sequence = iter([('number', 13), 'enter', ('number', 3), 'esc'])
+    sequence = iter([('number', 15), 'enter', ('number', 3), 'esc'])  # 12 months, 2 years, mailboxes
     output = io.StringIO()
     assert interactive.run(template, keys=lambda: next(sequence), out=output, today=date(2026,12,10)) == 0
     assert {box['address'] for box in load_config(saved).mailboxes} == {'first@gmail.com', 'second@gmail.com'}

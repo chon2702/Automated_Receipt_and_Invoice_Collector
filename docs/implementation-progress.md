@@ -6,7 +6,11 @@
 - `DocumentStore` holds an `RLock` around ingest, monthly export and the PDF cache, so concurrent discovery of the same bytes creates one original (test fails without the lock).
 - Drive period filter by `createdTime`/`modifiedTime`; outside files are counted and not downloaded, files without a time are processed and reported as period unknown. No source time is written as an invoice date.
 - Combined German summary per source plus distinct new originals; one source failing (exception, sign-in, network) leaves the other running and makes the exit code 1.
-- Tests: `tests/test_collect_period.py` (13: month, year, real concurrency via barrier, simultaneous duplicate, parallel ingest, repeat run, either source failing, missing Drive sign-in, CLI). Interactive tests updated for the new menu entries.
+- Tests: `tests/test_collect_period.py` (13: month, year, real concurrency via barrier, simultaneous duplicate, parallel ingest, repeat run, either source failing, missing Drive sign-in, CLI). Interactive tests updated for the new menu entries. Suite: 790 passed, 1 unchanged skip.
+- Live acceptance, `goco collect-period 2026-11` (company mailbox + Drive folder, archive 705 documents before):
+  - Run 1 (23 s): Gmail 20:56:10–20:56:17 and Drive 20:56:11–20:56:30 overlapped. Gmail failed for all 41 accounts with `collection_failed` (an OS/network error inside the Runner); Drive still finished: 960 PDFs listed, 923 outside November, 37 in November, 0 downloaded (30 already archived, 7 unchanged non-receipts). Exit code 1, failure shown in the summary.
+  - Run 2 (26 s): Gmail 20:57:43–20:57:47 and Drive 20:57:45–20:58:06 overlapped, both completed, exit 0. Gmail: the mailbox has 20 November messages, 1 with a PDF, which is not a receipt; the Runner records no outcome for it. Drive as in run 1.
+  - Archive still 705 documents: no new and no duplicate originals. The 30 Drive receipts are in their service folders and copied to `<archive>/2026-11/` (13 vendors). The run-1 Gmail error did not recur in a traced re-run or run 2; its exact cause is not recorded.
 
 ## Milestone closed: Gmail and Google Drive collection — 15 December 2026
 

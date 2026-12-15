@@ -6,23 +6,29 @@ from goco.models.documents import pdf_text
 from test_storage import candidate
 
 def test_pdf_child_logger_diagnostics_do_not_reach_console(monkeypatch, caplog):
-    def reader(content, strict):
+    called=[]
+    def reader(content, strict, **limits):
+        called.append(True)
         logging.getLogger('pypdf._reader').warning('Xref table not zero-indexed.')
         logging.getLogger('pypdf.generic._base').warning('Superfluous whitespace found in object header')
         return SimpleNamespace(is_encrypted=False, pages=[])
     logger = logging.getLogger('pypdf')
     before = (list(logger.handlers), logger.propagate, logger.disabled)
     monkeypatch.setattr(pdf_text, 'PdfReader', reader)
-    assert pdf_text.extract_pdf_text(b'%PDF-test') == ''
+    assert pdf_text._extract_pdf_text(b'%PDF-test') == ''
+    assert called==[True]
     assert not [record for record in caplog.records if record.name.startswith('pypdf')]
     assert (logger.handlers, logger.propagate, logger.disabled) == before
 
 def test_pdf_reader_accepts_recoverable_format_quirks(monkeypatch):
-    def reader(content, strict):
+    called=[]
+    def reader(content, strict, **limits):
+        called.append(True)
         assert strict is False
         return SimpleNamespace(is_encrypted=False, pages=[])
     monkeypatch.setattr(pdf_text, 'PdfReader', reader)
-    assert pdf_text.extract_pdf_text(b'%PDF-test') == ''
+    assert pdf_text._extract_pdf_text(b'%PDF-test') == ''
+    assert called==[True]
 
 def test_month_output_contains_original_bytes_and_deduplicates(tmp_path):
     from goco.models.persistence.storage import DocumentStore
@@ -80,6 +86,6 @@ def test_pdf_logger_configuration_is_restored_after_parse_failure(monkeypatch):
     def fail(*args, **kwargs):
         raise ValueError('malformed PDF')
     monkeypatch.setattr(pdf_text, 'PdfReader', fail)
-    assert pdf_text.extract_pdf_text(b'%PDF-broken') == ''
+    assert pdf_text._extract_pdf_text(b'%PDF-broken') == ''
     assert logger.handlers is handlers
     assert logger.propagate == propagate

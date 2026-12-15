@@ -1,3 +1,4 @@
+from pdf_fixtures import valid_pdf
 """Invoice mails without PDF attachment: link extraction, the shared PDF downloader and the run.
 
 All network traffic is local: a fake transport for the downloader rules, and a local
@@ -26,7 +27,7 @@ from test_gmail_pdf_search import ANTHROPIC, FakeGmail, gmail_account, load, pdf
 TOKEN = 'tok3n-Secret-9f8e7d6c5b4a'
 RECEIPT_URL = f'https://billing.example.test/r/9f8e7d6c/pdf?access={TOKEN}'
 SETTINGS_URL = 'https://app.example.test/settings/billing'
-PDF = b'%PDF-1.7 synthetic linked receipt'
+PDF = valid_pdf(b'%PDF-1.7 synthetic linked receipt')
 PUBLIC = ipaddress.ip_address('93.184.216.34')
 
 ACCOUNTS = [gmail_account('figma', 'Figma'), gmail_account('voiceflow', 'Voiceflow'),
@@ -383,7 +384,7 @@ def test_linked_receipt_is_saved_with_provenance_and_not_fetched_again(config_fi
     runner, store = link_runner(config_file, client, link_fetcher)
 
     first = runner.collect(CollectRequest('2026-10', ('figma', 'anthropic-claude')))
-    assert len(client.queries) == 2 and sorted(i for i, _ in client.fetched) == ['claude-oct', 'figma-oct']
+    assert len(client.queries) == 3 and sorted(i for i, _ in client.fetched) == ['claude-oct', 'figma-oct']
     assert link_fetcher.calls == [RECEIPT_URL]
     figma = [o for o in first.outcomes if o['account_id'] == 'figma']
     assert [(o['outcome'], o['reason']) for o in figma] == [('review_required', 'metadata_unverified')]
@@ -440,7 +441,7 @@ def test_ambiguous_links_and_unclear_type(config_file):
 
 def test_mail_with_invoice_pdf_uses_the_attachment_only(config_file):
     both = mail('both', html='<a href="https://d.example.test/1">Download invoice</a>',
-                attachments=[pdf_part('Figma-invoice.pdf', b'%PDF-1.7 attached')])
+                attachments=[pdf_part('Figma-invoice.pdf', valid_pdf(b'%PDF-1.7 attached'))])
     link_fetcher = FakeFetcher()
     runner, store = link_runner(config_file, FakeGmail([both]), link_fetcher)
     summary = runner.collect(CollectRequest('2026-10', ('figma',)))

@@ -107,7 +107,7 @@ def test_manager_template_validates_with_company_fallbacks(tmp_path):
     copy.parent.mkdir()
     copy.write_text(TEMPLATE.read_text(encoding='utf-8'), encoding='utf-8')
     config = load_config(copy)
-    assert len(config.accounts) == 53
+    assert len(config.accounts) == 41
     assert {(a['owner_id'], a['collection'], a['mailbox_id']) for a in config.accounts} == {
         ('manager', 'gmail', 'manager-gmail')}
     assert config.storage_root == copy.parent / 'manager' / 'documents'

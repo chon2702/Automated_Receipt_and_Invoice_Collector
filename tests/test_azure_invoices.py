@@ -1,3 +1,4 @@
+from pdf_fixtures import valid_pdf
 import json
 
 import pytest
@@ -45,7 +46,7 @@ def test_azure_dry_run_and_collection_use_billing_period(config_file, monkeypatc
             pass
 
         def iter_content(self, size):
-            yield b'%PDF-1.7 original Azure invoice'
+            yield valid_pdf(b'%PDF-1.7 original Azure invoice')
 
     class Session:
         def __enter__(self):
@@ -83,7 +84,7 @@ def test_azure_dry_run_and_collection_use_billing_period(config_file, monkeypatc
     document, = store.documents()
     assert document.metadata['issue_date'] == '2026-11-04'
     assert document.metadata['period_end'] == '2026-10-31'
-    assert (store.root / document.original_path).read_bytes() == b'%PDF-1.7 original Azure invoice'
+    assert (store.root / document.original_path).read_bytes() == valid_pdf(b'%PDF-1.7 original Azure invoice')
     assert 'sig=private' not in repr(document.sources)
 
 

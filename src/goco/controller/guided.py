@@ -97,6 +97,7 @@ class GuidedCollect:
     month: str
     on_login: Callable = lambda mailbox: None
     progress: Callable | None = None
+    on_mailbox_error: Callable = lambda mailbox, reason: None
 
     def execute(self, context):
         from goco.controller.runner import Runner
@@ -108,22 +109,25 @@ class GuidedCollect:
                                          if account['collection'] == 'gmail'))
         with WriterLock(config.state_dir):
             clients = {}
+            mailbox_errors = {}
             for mailbox_id in mailbox_ids:
                 mailbox = config.mailbox(mailbox_id)
                 try:
-                    clients[mailbox_id] = _connect(mailbox)
+                    try:
+                        clients[mailbox_id] = _connect(mailbox)
+                    except AuthRequired as error:
+                        if str(error) not in LOGIN_REASONS:
+                            raise
+                        require_oauth_client(mailbox)
+                        self.on_login(mailbox)
+                        authorize(mailbox)
+                        clients[mailbox_id] = _connect(mailbox)
                 except AuthRequired as error:
-                    if str(error) not in LOGIN_REASONS:
-                        raise
-                    # Check before announcing the browser, which cannot open without a client file.
-                    require_oauth_client(mailbox)
-                    self.on_login(mailbox)
-                    authorize(mailbox)
-                    # Continue the same run with the fresh consent.
-                    client = _connect(mailbox)
-                    if client is not None:
-                        clients[mailbox_id] = client
-            runner = Runner(config, clients, context.store, progress=self.progress)
+                    reason = str(error)
+                    mailbox_errors[mailbox_id] = reason
+                    self.on_mailbox_error(mailbox, reason)
+            runner = Runner(config, clients, context.store, progress=self.progress,
+                            mailbox_errors=mailbox_errors)
             summary = runner.collect(CollectRequest(self.month, selected))
         failed = summary.interrupted or any(
             item['outcome'] in ('failed', 'auth_required') for item in summary.outcomes)

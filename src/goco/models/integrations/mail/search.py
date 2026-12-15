@@ -138,6 +138,7 @@ class AttachmentDecision:
     account_ids: tuple[str, ...]
     document_type: str | None
     reason: str  # matched, ambiguous_vendor, document_type_unclear, no_invoice_feature
+    pdf_validation: dict | None = None
 
 
 def is_pdf(part):

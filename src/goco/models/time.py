@@ -29,7 +29,7 @@ def today_in(tz: str = "Europe/Berlin"):
     return datetime.now(ZoneInfo(tz)).date()
 
 
-def recent_closed_months(today, count: int = 3) -> list[str]:
+def recent_closed_months(today, count: int = 12) -> list[str]:
     """The last completed calendar months before today, newest first (YYYY-MM)."""
     year, month = today.year, today.month
     months = []

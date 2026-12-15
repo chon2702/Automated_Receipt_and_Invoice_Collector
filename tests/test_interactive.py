@@ -18,7 +18,9 @@ from test_gmail_pdf_search import ACCOUNTS, ANTHROPIC, AMBIGUOUS, STRIPE, SUPPOR
     (date(2026, 3, 31), ['2026-02', '2026-01', '2025-12']),
 ])
 def test_last_three_closed_months_newest_first(today, expected):
-    assert recent_closed_months(today) == expected
+    assert recent_closed_months(today)[:3] == expected
+    assert len(recent_closed_months(today)) == 12
+    assert recent_closed_months(today, count=3) == expected
 
 
 def test_today_uses_configured_time_zone(monkeypatch):
@@ -115,7 +117,7 @@ def test_esc_at_confirmation_cancels_before_collection(manager, gmail):
 
 def test_run_shows_one_line_per_vendor_and_opens_folder(manager, gmail):
     opened = []
-    code, out = start(manager, 'enter', 'enter', 'enter', 'down', 'enter', opened=opened)
+    code, out = start(manager, 'enter', 'enter', 'down', 'enter', 'down', 'down', 'enter', opened=opened)
     assert code == 0
     assert 'Abruf läuft … 4 E-Mails geprüft' in out
     assert 'Ergebnis für Oktober 2026:' in out
@@ -126,7 +128,7 @@ def test_run_shows_one_line_per_vendor_and_opens_folder(manager, gmail):
     assert 'Webflow         1 Prüffall' in lines
     assert 'Make / Celonis  keine passenden E-Mails' in lines
     assert any(line.startswith('Prüffälle liegen zur Durchsicht im Ordner') for line in lines)
-    assert '  > Belegordner öffnen\n    Beenden\n' in out
+    assert '  > Hauptmenü\n    Belegordner öffnen\n    Beenden\n' in out
     assert opened == [manager.parent / 'documents' / '2026-10']
 
     code, out = start(manager, 'enter', 'enter', 'esc')
@@ -287,3 +289,22 @@ def test_mac_opens_document_folder_in_finder(monkeypatch, tmp_path):
     assert interactive.open_folder(folder) is True
     assert folder.is_dir() and calls == [['/usr/bin/open', str(folder)]]
 
+
+
+def test_twelve_months_and_return_to_main_menu_after_collection(manager, gmail):
+    code, out = start(manager, 'enter', 'enter', 'enter', 'esc')
+    assert code == 0
+    assert 'November 2025' in out
+    assert 'Oktober 2025' not in out
+    assert out.count('Für welchen Monat sollen die Belege abgerufen werden?') == 2
+    assert out.count('Hauptmenü') >= 3
+    assert len(gmail['connect']) == 1
+
+
+def test_failed_collection_can_return_to_main_menu(manager, gmail):
+    from goco.models.integrations.mail.gmail import TransportError
+    gmail['fail'] = TransportError('gmail_network_failed')
+    code, out = start(manager, 'enter', 'enter', 'enter', 'esc')
+    assert code == 0  # Explicitly left from the main menu after seeing the error.
+    assert 'Mindestens ein Abruf ist fehlgeschlagen' in out
+    assert out.count('Für welchen Monat sollen die Belege abgerufen werden?') == 2

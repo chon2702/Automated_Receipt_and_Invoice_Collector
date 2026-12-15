@@ -7,61 +7,81 @@ Invoice collector with a German interactive CLI, Windows and Apple-silicon macOS
 - Windows: `dist/goco_invoice_collector.zip`.
 - Apple-silicon macOS: `dist/goco_invoice_collector_macos_arm64.zip`.
 
-Extract the package and double-click its starter. On first start, enter the Gmail or Google Workspace address. Provide a desktop OAuth client and authorize each mailbox in Google's browser flow. Subsequent starts reuse the saved profile and let the user choose one of the last three completed months. Additional mailboxes can be added or removed through the interactive menu. Each active mailbox receives the configured catalog.
+Extract the package and double-click its starter. On first start, enter the Gmail or Google Workspace address. Provide a desktop OAuth client and authorize each mailbox in Google's browser flow. Subsequent starts reuse the saved profile and let the user choose one of the last twelve completed months. Additional mailboxes can be added or removed through the interactive menu. Each active mailbox receives the configured catalog.
 
 Settings live in the user's operating-system profile and survive replacement of the extracted package. Tokens use Windows Credential Manager or macOS Keychain. Monthly output is written to `Documents/goco_invoice_collector/Belege/YYYY-MM/`, with company and service subfolders. The folder follows the selected collection month. See [manager setup](docs/manager-gmail-setup.md).
 
 ## Service coverage
 
-Status reviewed on 2026-12-11 against `config/manager.example.json`, the implemented collectors and the supplied vendor inventory. The manager catalog contains **51 service/search entries and two company fallback entries**.
+<!-- vendor-catalog:start -->
 
-All configured Gmail accounts can use the shared attachment search, PDF text extraction and direct-PDF-link downloader. A configured search entry establishes the search names. A real collection still depends on the documents arriving in the authorized mailbox and on a supported download path. The current live vendor confirmation is Anthropic/Claude. The other vendors require acceptance against their actual messages.
+This section is generated from src/goco/models/vendors/catalog.py.
 
-### Services from the supplied list
+The catalog contains **39 service/search entries and 2 company fallback entries**.
 
-| Service | Manager configuration | Evidence and remaining work |
-|---|---|---|
-| Adobe | Gmail search configured | Invoice delivery in the connected mailbox remains unclear. Authenticated portal retrieval is open. |
-| Amazon Web Services (AWS) | Gmail search configured | Invoice PDF attachments documented. A separate AWS API collector is implemented and requires its own setup and acceptance. |
-| Atlassian | Gmail search configured | Invoice PDF attachments documented, including forwarded messages. Validate against the actual delivery format. |
-| Craft Docs | Gmail search configured | Saved invoices documented; email delivery remains unclear. |
-| ElevenLabs | Gmail search and filename patterns configured | Invoice and payment receipt PDF attachments documented. Vendor live acceptance pending. |
-| Figma | Gmail search configured | Billing email contains a receipt link. Generic direct PDF links are supported; the actual Figma destination and any login requirement remain unconfirmed. |
-| GitHub | Gmail search configured | Invoice PDF attachments documented. Vendor live acceptance pending. |
-| GoDaddy | Gmail search configured | Saved invoices documented; email delivery remains unclear. |
-| Google Workspace | Gmail search and PDF text classification configured | Delivery remains unclear. Numeric filenames need PDF or email evidence. Company-only results can go to Google's unassigned folder. |
-| Google Cloud / Gemini | Gmail search and PDF text classification configured | Saved prepayment invoices documented; matching billing email remains unconfirmed. Company fallback is available. |
-| Google Ads | Gmail search configured | Documented email points to the billing portal. A separate API collector exists for monthly-invoicing accounts; credentials, eligibility and live acceptance are pending. |
-| HubSpot | Gmail search configured | Invoice PDF attachments documented. Vendor live acceptance pending. |
-| LinkedIn Ads | Gmail search and filename patterns configured | Invoice PDF attachments documented. Earlier local messages included skipped PDFs; vendor-specific complete coverage remains unconfirmed. |
-| LinkedIn Sales Navigator | No separate service account | Add a dedicated service identity or a LinkedIn company fallback and verify its billing messages. The existing LinkedIn alias can find messages but cannot establish Sales Navigator coverage. |
-| Make / Celonis | Gmail search configured | Invoice and payment receipt PDF attachments documented. Vendor live acceptance pending. |
-| Meta / Facebook Ads | Gmail search configured | Documented payment emails link to transactions. Authenticated invoice retrieval remains open. |
-| Microsoft 365 | Gmail search and PDF text classification configured | Invoice PDF attachments documented. Microsoft company fallback is available. Vendor live acceptance pending. |
-| Microsoft Teams | No separate service account | Verify its billing arrangement. Teams line items can belong to a Microsoft 365 invoice; dedicated Teams classification is open. |
-| Microsoft Azure | Gmail search and PDF text classification configured | Email delivery remains unclear. A separate Azure API collector is implemented and requires its own setup and live acceptance. |
-| Microsoft Advertising / Ads | Gmail search and PDF text classification configured | Saved invoices documented; reliable email/portal retrieval still needs confirmation. Microsoft company fallback is available. |
-| netcup | Gmail search configured | Invoice PDF attachments documented. Vendor live acceptance pending. |
-| ParkRaum-Management PRM | Gmail search and filename patterns configured | Invoice PDF attachments documented. PRM naming variants are recognized. Vendor live acceptance pending. |
-| PLAUD | Gmail search configured | Invoice PDF attachments documented. Vendor live acceptance pending. |
-| Webflow | Gmail search and filename patterns configured | PDF attachments documented in some messages. Other sampled messages have no attachment, so delivery coverage varies. |
+Configured means the shared Gmail search is prepared. Successful collection depends on the
+documents arriving in an authorized mailbox and an available PDF attachment or supported link.
+Anthropic/Claude has live acceptance evidence. Other services still need vendor live acceptance.
 
-Google and Microsoft company-only entries retain invoice PDFs under `nicht-zugeordnet` when the company is recognized and the service is unclear. The manager configuration uses Gmail for these services. Optional API collectors are configured separately using their respective guides.
+| Service | Delivery evidence | Live check | Optional API | Remaining work / evidence |
+|---|---|---|---|---|
+| Claude | PDF attachment documented | Passed | — | Invoice and receipt collected from a real Gmail mailbox; repeat collection confirmed duplicates. |
+| Amazon Web Services (AWS) | PDF attachment documented | Pending | aws | Invoice PDF attachments documented. A separate AWS API collector is implemented and requires its own setup and acceptance. |
+| Atlassian | PDF attachment documented | Pending | — | Invoice PDF attachments documented, including forwarded messages. Validate against the actual delivery format. |
+| Calendly | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| ElevenLabs | PDF attachment documented | Pending | — | Invoice and payment receipt PDF attachments documented. Vendor live acceptance pending. |
+| GitHub | PDF attachment documented | Pending | — | Invoice PDF attachments documented. Vendor live acceptance pending. |
+| HubSpot | PDF attachment documented | Pending | — | Invoice PDF attachments documented. Vendor live acceptance pending. |
+| Joan / Visionect | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| Leadinfo | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| LinkedIn Ads | PDF attachment documented | Pending | — | Invoice PDF attachments documented. Earlier local messages included skipped PDFs; vendor-specific complete coverage remains unconfirmed. |
+| Make / Celonis | PDF attachment documented | Pending | — | Invoice and payment receipt PDF attachments documented. Vendor live acceptance pending. |
+| Microsoft 365 | PDF attachment documented | Pending | — | Invoice PDF attachments documented. Microsoft company fallback is available. Vendor live acceptance pending. |
+| Miro | PDF attachment documented | Pending | — | Invoice and receipt PDF attachments (issuer RealtimeBoard BV dba Miro) recognized from real examples. Vendor live acceptance pending. |
+| Motion | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| netcup | PDF attachment documented | Pending | — | Invoice PDF attachments documented. Vendor live acceptance pending. |
+| ParkRaum-Management PRM | PDF attachment documented | Pending | — | Invoice PDF attachments documented. PRM naming variants are recognized. Vendor live acceptance pending. |
+| PLAUD | PDF attachment documented | Pending | — | Invoice PDF attachments documented. Vendor live acceptance pending. |
+| rapidmail | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| SonarCloud | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| t3n | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| Voiceflow | PDF attachment documented | Pending | — | PDF attachments documented; vendor live acceptance pending. |
+| Webflow | PDF attachment documented | Pending | — | PDF attachments documented in some messages. Other sampled messages have no attachment, so delivery coverage varies. |
+| Google Workspace | Delivery unconfirmed | Pending | — | Delivery remains unclear. Numeric filenames need PDF or email evidence. Company-only results can go to Google's unassigned folder. |
+| Google Cloud / Gemini | Delivery unconfirmed | Pending | — | Saved prepayment invoices documented; matching billing email remains unconfirmed. Company fallback is available. |
+| Google Ads | Email link documented | Pending | google_ads | Documented email points to the billing portal. A separate API collector exists for monthly-invoicing accounts; credentials, eligibility and live acceptance are pending. |
+| Microsoft Azure | Delivery unconfirmed | Pending | azure | Email delivery remains unclear. A separate Azure API collector is implemented and requires its own setup and live acceptance. |
+| Microsoft Advertising / Ads | Delivery unconfirmed | Pending | — | Saved invoices documented; reliable email/portal retrieval still needs confirmation. Microsoft company fallback is available. |
+| Google | Company fallback | Pending | — | Known company with uncertain service is collected under nicht-zugeordnet and flagged for review. |
+| Microsoft | Company fallback | Pending | — | Known company with uncertain service is collected under nicht-zugeordnet and flagged for review. |
+| Figma | Email link documented | Pending | — | Billing email contains a receipt link. Generic direct PDF links are supported; the actual Figma destination and any login requirement remain unconfirmed. |
+| SurveyMonkey | Email link documented | Pending | — | Receipt link documented; actual destination and any login requirement need verification. |
+| Canva | Email link documented | Pending | — | Receipt link documented; actual destination and any login requirement need verification. |
+| Meta / Facebook Ads | Email link documented | Pending | — | Documented payment emails link to transactions. Authenticated invoice retrieval remains open. |
+| Adobe | Delivery unconfirmed | Pending | — | Invoice delivery in the connected mailbox remains unclear. Authenticated portal retrieval is open. |
+| JetBrains | Delivery unconfirmed | Pending | — | Search identity configured; delivery method and vendor live acceptance pending. |
+| Craft Docs | Delivery unconfirmed | Pending | — | Saved invoices documented; email delivery remains unclear. |
+| Freepik | Delivery unconfirmed | Pending | — | Search identity configured; delivery method and vendor live acceptance pending. |
+| GoDaddy | Delivery unconfirmed | Pending | — | Saved invoices documented; email delivery remains unclear. |
+| Hostinger | Delivery unconfirmed | Pending | — | Search identity configured; delivery method and vendor live acceptance pending. |
+| NUBIGON / FastSpring | Delivery unconfirmed | Pending | — | Search identity configured; delivery method and vendor live acceptance pending. |
+| Sprinto | Delivery unconfirmed | Pending | — | Search identity configured; delivery method and vendor live acceptance pending. |
 
-### Additional configured entries
+Scope follows the service rows in Zustellwege und Quellen (2026-11-05).
+Repeated PRM and t3n evidence counts once per service. Group headings do not add services.
 
-Claude, Calendly, Joan / Visionect, Leadinfo, Motion, rapidmail, SonarCloud, t3n, Voiceflow, SurveyMonkey, Canva, JetBrains, Freepik, Hostinger, NUBIGON / FastSpring, Sprinto, OpenAI, AdSimple, CyberLago, Stripe fees, Amazon retail, DHL / Deutsche Post, Grundstoff, Galaxus, Uber, WIRmachenDRUCK, Grover, reev.com, Shirtstore.
+All 38 listed service identities are configured; live delivery coverage remains subject to acceptance.
 
-Anthropic/Claude is confirmed with real Gmail invoice and receipt PDFs, including duplicate detection. The additional entries otherwise have configured search identities and shared collection logic; delivery and live coverage must be verified per vendor.
+Google and Microsoft company fallbacks retain uncertain services under
+nicht-zugeordnet. Optional API collectors require separate credentials and live acceptance.
+Authenticated portals, OCR, native Mac acceptance, scheduling and direct shared-drive
+delivery remain open.
 
-### Remaining collection work
+<!-- vendor-catalog:end -->
 
-- Authenticated portals and HTML receipt pages, including the unresolved Figma, Canva and Meta paths.
-- Separate service identities and acceptance for LinkedIn Sales Navigator and Microsoft Teams.
-- OCR for scanned PDFs without extractable text.
-- Live company-mailbox and optional billing-API acceptance.
-- Native Apple-silicon launch, Gmail consent and Keychain acceptance.
-- Scheduled collection and direct Drive/SharePoint delivery.
+Provider identities and coverage are maintained in the
+[central vendor catalog](docs/vendor-catalog.md). Regenerate the template and
+the table above with `python packaging/generate_catalog.py`.
 
 ## Release builds and versions
 
@@ -127,6 +147,8 @@ The installed `goco` command calls the CLI view directly. `python -m goco` calls
 
 ## Guides
 
+- [Simulated first setup, OAuth and all-catalog collection](docs/manager-lifecycle-tests.md)
+
 - [Setup and operations](docs/operations.md)
 - [Gmail PDF search by vendor name](docs/gmail-pdf-search.md)
 - [Gmail test for the VA and VL managers](docs/manager-gmail-setup.md)
@@ -143,3 +165,7 @@ The installed `goco` command calls the CLI view directly. `python -m goco` calls
 - [Original project brief](docs/project-brief.txt)
 
 Further collection work is tracked in the service coverage section above. See the operational guides for OAuth setup, review handling and optional API credentials.
+
+### Monatsauswahl und weitergeleitete Belege
+
+Der interaktive Starter bietet die letzten zwölf abgeschlossenen Monate einzeln an. Nach dem Abruf ist Hauptmenü vorausgewählt; Enter führt zur Monatsauswahl zurück. Erkennbare PDF-Dateinamen werden unabhängig vom Absender gesucht, auch bei Konten mit zusätzlichen Absenderregeln.

@@ -1,3 +1,4 @@
+from pdf_fixtures import valid_pdf
 """Offline tests for the Google Ads invoice collector using synthetic REST responses."""
 
 from dataclasses import asdict
@@ -19,7 +20,7 @@ MANAGER_ID = '9876543210'
 SETUP_ID = '5550001'
 LIST_URL = f'https://googleads.googleapis.com/v26/customers/{CUSTOMER_ID}/invoices'
 PDF_SECRET = 'sig=private-download-secret'
-PDF_BYTES = b'%PDF-1.7\n% synthetic Google Ads invoice\n\x00\xff\r\n%%EOF\n'
+PDF_BYTES = valid_pdf(b'%PDF-1.7\n% synthetic Google Ads invoice\n\x00\xff\r\n%%EOF\n')
 
 
 def pdf_url(name):

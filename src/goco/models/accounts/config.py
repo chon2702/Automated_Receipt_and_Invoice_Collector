@@ -131,7 +131,7 @@ def load_config(path: Path) -> AppConfig:
         _fail('max_bytes', 'must be between 1 and 26214400')
     shapes = {
       'owners': (['id', 'display_name'], []),
-      'mailboxes': (['id', 'address', 'oauth_client_file', 'secret_ref'], []),
+      'mailboxes': (['id', 'address', 'oauth_client_file', 'secret_ref'], ['drive_folder_url', 'drive_account']),
       'accounts': (['id','vendor_id','product','owner_id','collection'], ['mailbox_id','external_account_label','card_folder_label','active_from','active_until','aws_profile','aws_account_id','azure_billing_account','azure_billing_profile','google_ads_customer_id','google_ads_billing_setup_id','google_ads_login_customer_id','search_aliases','company_names','company_only']),
       'rules': (['id','account_id','sender_addresses','attachment_extensions','document_type','enabled'], ['purpose','subject_contains','recipient_addresses','attachment_filename_prefix']),
       'expectations': (['id','account_id','required_type','period_start','period_end','due_date','grace_days','minimum_count'], ['discovery_start','discovery_end']),
@@ -166,6 +166,14 @@ def load_config(path: Path) -> AppConfig:
                 row['oauth_client_file'] = str((path.parent / row['oauth_client_file']).resolve())
                 if Path(row['oauth_client_file']).is_relative_to(storage):
                     _fail(where + '.oauth_client_file', 'must be outside shared storage')
+                if 'drive_account' in row and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', row['drive_account']):
+                    _fail(where + '.drive_account', 'invalid address')
+                if 'drive_folder_url' in row:
+                    from ..integrations.drive import folder_id_from_link
+                    try:
+                        folder_id_from_link(row['drive_folder_url'])
+                    except ValueError:
+                        _fail(where + '.drive_folder_url', 'expected a Google Drive folder link')
             if group == 'accounts':
                 if 'company_only' in row and type(row['company_only']) is not bool:
                     _fail(where + '.company_only', 'expected boolean')
@@ -263,16 +271,11 @@ def load_config(path: Path) -> AppConfig:
         for row in data[group]:
             if row['account_id'] not in ids['accounts']: _fail(group + '.account_id','unknown account')
     accounts = {a['id']: a for a in data['accounts']}
-    ruled = {row['account_id'] for row in data['rules']}
     for i, account in enumerate(data['accounts']):
         if account['collection'] != 'gmail':
             continue
-        if account['id'] in ruled:
-            if 'search_aliases' in account:
-                _fail(f'accounts[{i}].search_aliases', 'link_notice accounts do not use the PDF name search')
-        else:
-            # Accounts without link-notice rules search PDF attachments by product name.
-            search_name(account['product'], f'accounts[{i}].product')
+        # Sender rules for link notices do not disable sender-independent PDFs.
+        search_name(account['product'], f'accounts[{i}].product')
     for row in data['expectations']:
         account = accounts[row['account_id']]
         if row['period_start'] < account.get('active_from','0001-01-01') or row['period_end'] > account.get('active_until','9999-12-31'):

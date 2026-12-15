@@ -58,7 +58,8 @@ def test_numeric_filename_resolved_from_pdf(lines, account):
 
 def test_customer_is_not_the_issuer():
     result = decision(['Other Supplier Ltd', 'Invoice', 'Bill to:', 'Google Ireland Limited', 'Google Ads'])
-    assert result is None
+    assert result.reason=='service_unrecognized' and result.account_ids==()
+    assert result.document_type=='invoice'  # customer identity is never the issuer
 
 def test_support_pdf_does_not_become_invoice():
     assert decision(['Google', 'Support instructions', 'Workspace troubleshooting']) is None
@@ -162,3 +163,13 @@ def test_amazon_web_services_is_not_confused_with_amazon_retail():
     message = normalize_message(raw_message('m', 'billing@example.test', 'Invoice', [pdf_part('123.pdf', content)]))
     result = resolve_pdf(message, message.attachments[0], accounts, None, content)
     assert result.account_ids == ('aws',)
+
+
+def test_single_service_with_same_company_and_product_is_not_ambiguous():
+    account = gmail_account('adobe', 'Adobe')
+    content = pdf(['Adobe', 'Invoice', 'Account charges'])
+    message = normalize_message(raw_message('m', 'Billing <billing@example.test>', 'Invoice', [
+        pdf_part('5735641310.pdf', content)]))
+    result = resolve_pdf(message, message.attachments[0], [account], None, content)
+    assert result.account_ids == ('adobe',)
+    assert result.document_type == 'invoice' and result.reason == 'matched'

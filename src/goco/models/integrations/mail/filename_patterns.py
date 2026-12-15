@@ -13,11 +13,10 @@ Patterns only add evidence. Accounts are still the configured ones of the mailbo
 
 from dataclasses import dataclass
 import re
+from goco.models.vendors.catalog import FILENAME_SHAPES as CATALOG_SHAPES
 
 # Optional accounting prefix in front of the vendor part.
 OPTIONAL_PREFIX = r'(?:97300_)?'
-# Stripe-style invoice number: eight letters or digits, a hyphen and a running number.
-INVOICE_NUMBER = r'[a-z0-9]{8}-[0-9]{4,10}'
 # Confirmed rule: this suffix marks the payment receipt of the same document.
 RECEIPT_SUFFIX = r'_zahlungsbeleg'
 
@@ -33,13 +32,9 @@ class FilenameShape:
 
 # Confirmed from original e-mail attachments. Add a vendor only when its document
 # type is certain.
-FILENAME_SHAPES = (
-    FilenameShape('anthropic', 'Anthropic', r'anthropic_' + INVOICE_NUMBER),
-    FilenameShape('elevenlabs', 'ElevenLabs', r'elevenlabs_' + INVOICE_NUMBER),
-    FilenameShape('linkedin', 'LinkedIn', r'linkedin_p[0-9]{6,12}'),
-    FilenameShape('openai', 'OpenAI', r'openai_' + INVOICE_NUMBER),
-    FilenameShape('prm', 'PRM', r'prm[ _-]?gmbh_' + INVOICE_NUMBER, ('PRM GmbH', 'PRM')),
-    FilenameShape('webflow', 'Webflow', r'webflow-in_[a-z0-9]{14,32}'),
+FILENAME_SHAPES = tuple(
+    FilenameShape(vendor_id, item['name'], item['shape'], tuple(item.get('query_names', ())))
+    for vendor_id, item in CATALOG_SHAPES.items()
 )
 
 

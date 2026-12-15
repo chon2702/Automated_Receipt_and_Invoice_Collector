@@ -2,22 +2,16 @@
 from dataclasses import replace
 import re
 
-from goco.models.documents.pdf_text import extract_pdf_text
+from goco.models.documents.pdf_text import PdfTextError, extract_pdf_text, safe_details
 from .mime import attachment_content
-from .search import AttachmentDecision, _phrase, document_types, is_pdf, search_names
+from .search import AttachmentDecision, _phrase, document_types, is_pdf, search_names, VendorMatcher, decide_attachments
 
-COMPANY_NAMES = {
-    'google': ('Google',),
-    'microsoft': ('Microsoft',),
-    'anthropic': ('Anthropic',),
-    'aws': ('Amazon Web Services', 'AWS'),
-    'linkedin': ('LinkedIn',),
-    'prm': ('PRM GmbH', 'ParkRaum-Management'),
-}
+from goco.models.vendors.catalog import COMPANY_NAMES
+
 
 def company_names(account):
     return tuple(account.get('company_names') or COMPANY_NAMES.get(account['vendor_id'])
-                 or (account['vendor_id'],))
+                 or (account['vendor_id'], *search_names(account)))
 
 def company_search_names(accounts):
     return sorted({name for account in accounts for name in company_names(account)})
@@ -34,17 +28,70 @@ def _issuer_area(text):
         area.append(line)
     return '\n'.join(area)
 
-def resolve_pdf(message, part, accounts, previous, content):
-    text = extract_pdf_text(content)
+# Bump when recognition changes, so cached non-receipt results are checked again.
+CLASSIFIER_VERSION = 2
+# An address such as rechnung@customer.example names a mailbox, not a document type.
+_EMAIL = re.compile(r'[^\s@]+@[^\s@]+')
+
+# Receipt evidence for PDFs without a configured issuer: a document-type heading
+# or a total/VAT line near the top, not a feature word inside running prose
+# (terms, exam plans, boarding passes). No amount is parsed.
+_TOTAL_LINE = re.compile(r'(?i)(total|gesamt|summe|gesamtbetrag|amount paid|mwst|ust|vat)\b')
+RECEIPT_HEAD_LINES = 40
+
+def receipt_evidence(text, filename):
+    if document_types(filename):
+        return True
+    for line in text.splitlines()[:RECEIPT_HEAD_LINES]:
+        line = line.strip()
+        words = [w for w in re.findall(r'[^\W_]+', line) if not any(c.isdigit() for c in w)]
+        if 1 <= len(words) <= 3 and (document_types(line) or _TOTAL_LINE.match(line)):
+            return True
+    return False
+
+def resolve_pdf(message, part, accounts, previous, content, inspect=None, context_allowed=False):
+    try:
+        if inspect is None:
+            text = extract_pdf_text(content)
+        else:
+            if not content.startswith(b'%PDF-'):
+                return previous or AttachmentDecision(part,(),None,'invalid_message_or_attachment')
+            assessment=inspect(content)
+            if assessment['structure'] not in ('accessible','accessible_with_warnings'):
+                targets=previous.account_ids if previous else ()
+                return AttachmentDecision(part,tuple(targets),None,assessment['reason'],safe_details(assessment))
+            text=assessment['text']
+    except PdfTextError as error:
+        targets = previous.account_ids if previous else tuple(sorted(
+            VendorMatcher(accounts).find(part['filename'] + ' ' + message.sender_header + ' ' +
+                                         message.subject + ' ' + message.body_text)))
+        return AttachmentDecision(part, tuple(targets), None, str(error))
+    # Filename-only evidence may survive absent text; sender/email context is
+    # discovery evidence and cannot establish the owner of arbitrary PDF bytes.
+    contextual_previous=previous
+    if not context_allowed:
+        filename_message=replace(message,sender_header='',subject='',body_text='')
+        filename_decisions=decide_attachments(filename_message,accounts)
+        previous=next((d for d in filename_decisions if d.part is part),None)
     if not text:
-        return previous
-    kinds = document_types(text)
+        if previous:return previous
+        if document_types(part['filename']):
+            return AttachmentDecision(part,(),None,'service_unrecognized')
+        if contextual_previous and contextual_previous.reason=='no_invoice_feature':
+            return contextual_previous  # listed as skipped with its email context
+        # No readable text and no evidence either way: never dropped silently.
+        return AttachmentDecision(part,(),None,'pdf_text_unavailable')
+    type_text = _EMAIL.sub(' ', text)
+    kinds = document_types(type_text)
     # References to a payment receipt do not override an explicit invoice heading.
-    heading_types = document_types('\n'.join(text.splitlines()[:6]))
+    heading_types = document_types('\n'.join(type_text.splitlines()[:6]))
     kind = next(iter(heading_types)) if len(heading_types) == 1 else (
         next(iter(kinds)) if len(kinds) == 1 else None)
+    if kind is None and kinds:
+        filename_types=document_types(part['filename'])
+        if len(filename_types)==1:kind=next(iter(filename_types))
     if not kinds:
-        return previous
+        return previous or (AttachmentDecision(part,contextual_previous.account_ids,None,'no_invoice_feature') if contextual_previous else None)
     issuer = _issuer_area(text)
     issuer_names = {}
     for account in accounts:
@@ -63,18 +110,26 @@ def resolve_pdf(message, part, accounts, previous, content):
         if len(companies) > 1:
             targets = tuple(a['id'] for a in accounts if a['vendor_id'] in companies)
             return AttachmentDecision(part, targets, None, 'ambiguous_vendor')
-        return previous
+        if previous:
+            return previous
+        if not receipt_evidence(type_text, part['filename']):
+            return AttachmentDecision(part,(),None,'unrelated_pdf')
+        return AttachmentDecision(part,(),kind,'service_unrecognized')
     company = next(iter(companies))
     family = [a for a in accounts if a['vendor_id'] == company]
     aliases = {name.casefold() for a in family for name in company_names(a)}
     # Product names must add information beyond the company itself.
     services = [a for a in family if not a.get('company_only')
                 and _matches([name for name in search_names(a) if name.casefold() not in aliases], text)]
+    # A recognized issuer with exactly one configured service has no competing
+    # service identity. Its product name can legitimately be the company name.
+    if not services and len(family) == 1 and not family[0].get('company_only'):
+        services = family
     if not services and previous and previous.reason == 'matched':
         existing = [a for a in family if a['id'] in previous.account_ids and not a.get('company_only')]
         if len(existing) == 1:
             names = [name for name in search_names(existing[0]) if name.casefold() not in aliases]
-            specific_evidence = part['filename'] + ' ' + message.subject
+            specific_evidence = part['filename'] + (' ' + message.subject if context_allowed else '')
             if _matches(names, specific_evidence) or not any(a.get('company_only') for a in family):
                 services = existing
     if len(services) == 1:
@@ -96,7 +151,7 @@ def resolve_pdf(message, part, accounts, previous, content):
         kind = previous.document_type
     return AttachmentDecision(part, (chosen['id'],), kind or 'unknown', 'matched')
 
-def pdf_decisions(message, accounts, decisions, fetch_attachment, maximum, selected_ids):
+def pdf_decisions(message, accounts, decisions, fetch_attachment, maximum, selected_ids, inspect=None):
     """Fetch once per PDF, refine decisions, and return a reusable attachment fetcher."""
     by_part = {id(item.part): item for item in decisions}
     fetched = {}
@@ -112,25 +167,21 @@ def pdf_decisions(message, accounts, decisions, fetch_attachment, maximum, selec
         previous = by_part.get(id(part))
         if re.search(r'(?i)kreditkartenabrechnung|bank[_ -]statement', part['filename']):
             continue
-        if previous and not set(previous.account_ids).intersection(selected_ids):
-            result.append(previous)
-            continue
         try:
             content, _ = attachment_content(message, part, cached_fetch, maximum)
         except ValueError:
-            if previous:
-                result.append(AttachmentDecision(part, previous.account_ids, None, 'invalid_message_or_attachment'))
+            result.append(AttachmentDecision(part, previous.account_ids if previous else (), None, 'invalid_message_or_attachment'))
             continue
-        decision = resolve_pdf(message, part, accounts, previous, content)
+        decision = resolve_pdf(message, part, accounts, previous, content, inspect)
         if decision:
             result.append(decision)
     return result, cached_fetch
 
-def classify_candidate(candidate, message, accounts):
+def classify_candidate(candidate, message, accounts, inspect=None):
     """Apply the same classifier to linked documents after downloading."""
     part = {'filename': candidate.original_filename}
     previous = AttachmentDecision(part, (candidate.account_id,), candidate.document_type, 'matched')
-    decision = resolve_pdf(message, part, accounts, previous, candidate.content)
+    decision = resolve_pdf(message, part, accounts, previous, candidate.content, inspect, context_allowed=True)
     if decision.reason != 'matched' or len(decision.account_ids) != 1:
         return candidate, decision
     account = next(a for a in accounts if a['id'] == decision.account_ids[0])

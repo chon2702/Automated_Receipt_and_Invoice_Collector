@@ -1,6 +1,7 @@
 """Interactive German start screen for the manager test (goco --config FILE start)."""
 
 import os
+from pathlib import Path
 import subprocess
 import sys
 import traceback
@@ -59,6 +60,10 @@ NEXT_STEPS = {
 # Review reason -> (what happened, next step), shown below the result table.
 _MANUAL = 'E-Mail öffnen, den Beleg im Browser herunterladen und manuell ablegen.'
 REVIEW_HINTS = {
+    'pdf_text_timeout': ('Die PDF-Auswertung wurde nach 10 Sekunden beendet.',
+                         'Die betreffende Datei aus der E-Mail manuell prüfen; die weiteren Belege wurden verarbeitet.'),
+    'pdf_text_worker_failed': ('Die PDF-Auswertung konnte nicht abgeschlossen werden.',
+                               'Die Datei manuell prüfen; bei mehreren betroffenen Dateien den Ansprechpartner informieren.'),
     'link_login_required': ('Der Rechnungslink verlangt eine Anmeldung beim Anbieter.', _MANUAL),
     'link_expired': ('Der Rechnungslink ist abgelaufen oder nicht mehr gültig.',
                      'Beleg im Kundenkonto des Anbieters herunterladen und manuell ablegen.'),
@@ -117,6 +122,8 @@ def describe(row, outcomes=()):
     parts = []
     if row['saved']:
         text = _plural(row['saved'], 'PDF gespeichert', 'PDFs gespeichert')
+        if row.get('structural_review'):
+            text += f" (bei {row['structural_review']} PDF-Strukturprüfung erforderlich)"
         if row['metadata_review']:
             text += f" (bei {row['metadata_review']} Prüfung der Rechnungsdaten ausstehend)"
         parts.append(text)
@@ -333,6 +340,15 @@ def _run(console, config_path, today, opener):
         _show_missing_oauth_client(console, info.missing_oauth_clients)
     console.write()
     while True:
+        console.write('Hauptmenü')
+        result = _collect_month(console, config_path, today, opener, info)
+        if result is not None:
+            return result
+        info = start_info(config_path, today)
+
+
+def _collect_month(console, config_path, today, opener, info):
+    while True:
         choice = console.choose('Für welchen Monat sollen die Belege abgerufen werden?',
                                 [month_label(month) for month in info.months] + ['E-Mail-Konten verwalten'])
         if choice is None:
@@ -359,13 +375,22 @@ def _run(console, config_path, today, opener):
         console.write('Der Browser öffnet sich jetzt. Bitte melden Sie sich an und stimmen Sie dem Lesezugriff zu;')
         console.write('danach geht der Abruf hier automatisch weiter.')
 
+    def on_mailbox_error(mailbox, reason):
+        console.write()
+        what, step = explain(reason)
+        console.write(f'Postfach {mailbox["address"]}: {what}')
+        console.write(f'Nächster Schritt: {step}')
+        if reason == 'oauth_client_missing':
+            _show_missing_oauth_client(console, [Path(mailbox['oauth_client_file'])])
+        console.write('Die übrigen eingerichteten Postfächer werden weiter verarbeitet.')
+
     def progress(mailbox_id, checked):
         console.status(f'  Abruf läuft … {_plural(checked, "E-Mail", "E-Mails")} geprüft' if checked
                        else '  Abruf läuft … Gmail wird durchsucht')
 
     console.write()
     console.status('  Abruf wird vorbereitet …')
-    result = dispatch(config_path, GuidedCollect(month, on_login, progress))
+    result = dispatch(config_path, GuidedCollect(month, on_login, progress, on_mailbox_error))
     console.write()
     console.write()
     if result.error is not None:
@@ -382,6 +407,19 @@ def _run(console, config_path, today, opener):
             name = info.products.get(row['account_id'], row['account_id'])
             console.write(f'  {name.ljust(width)}  {describe(row, result.data.outcomes)}')
         console.write()
+        from .diagnostics import pdf_problem_lines, skipped_lines
+        skipped = skipped_lines(result.data.outcomes, info.products)
+        if skipped:
+            console.write('Übersprungene Dateien und E-Mails:')
+            for line in skipped:
+                console.write(line)
+            console.write()
+        problems = pdf_problem_lines(result.data.outcomes, info.products)
+        if problems:
+            console.write('PDF-Auswertung zur Prüfung:')
+            for line in problems:
+                console.write(line)
+            console.write()
         hints = review_hints(result.data.outcomes)
         if hints:
             console.write('Hinweise zu den Prüffällen:')
@@ -398,8 +436,10 @@ def _run(console, config_path, today, opener):
             console.write('Gespeicherte PDFs mit ausstehender Prüfung: Rechnungsdaten werden später ergänzt.')
     console.write()
     while True:
-        choice = console.choose('Was möchten Sie tun?', ['Belegordner öffnen', 'Beenden'])
-        if choice != 0:
+        choice = console.choose('Was möchten Sie tun?', ['Hauptmenü', 'Belegordner öffnen', 'Beenden'])
+        if choice == 0:
+            return None
+        if choice != 1:
             return result.exit_code
         if not opener(output_dir):
             console.write(f'Belegordner: {output_dir}')

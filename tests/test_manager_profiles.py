@@ -29,7 +29,7 @@ def test_setup_survives_restart_and_a_different_package_location(profile, tmp_pa
     assert prepare_profile(second_package, root) == saved
     config = load_config(saved)
     assert config.mailboxes[0]['address'] == 'first.manager@gmail.com'
-    assert len(config.accounts) == 53
+    assert len(config.accounts) == 41
     assert config.storage_root == Path.home() / 'Documents' / 'goco_invoice_collector' / 'Belege'
     assert json.loads(template.read_text())['mailboxes'][0]['address'] == 'manager@example.test'
 
@@ -39,16 +39,16 @@ def test_additional_mailbox_has_all_services_and_separate_identity(profile):
     add_mailbox(saved, 'first@gmail.com')
     add_mailbox(saved, 'second@gmail.com')
     config = load_config(saved)
-    assert len(config.accounts) == 106
+    assert len(config.accounts) == 82
     assert len({box['secret_ref'] for box in config.mailboxes}) == 2
-    assert len({a['id'] for a in config.accounts}) == 106
+    assert len({a['id'] for a in config.accounts}) == 82
     for box in config.mailboxes:
         family = [a for a in config.accounts if a['mailbox_id'] == box['id']]
-        assert len(family) == 53
+        assert len(family) == 41
         assert len({a['owner_id'] for a in family}) == 1
     assert len({a['owner_id'] for a in config.accounts}) == 2
     prepare_profile(template, root)
-    assert len(load_config(saved).accounts) == 106
+    assert len(load_config(saved).accounts) == 82
     assert 'refresh_token' not in saved.read_text()
 
 def test_updates_add_new_services_to_every_mailbox(profile):
@@ -61,7 +61,7 @@ def test_updates_add_new_services_to_every_mailbox(profile):
     template.write_text(json.dumps(data))
     prepare_profile(template, root)
     config = load_config(saved)
-    assert len(config.accounts) == 108
+    assert len(config.accounts) == 84
     assert len([a for a in config.accounts if a['product'] == 'New Vendor']) == 2
 
 @pytest.mark.parametrize('address', ['bad', 'user@', 'manager@example.test'])
@@ -94,7 +94,7 @@ def test_removing_mailbox_keeps_other_mailbox_and_saved_files(profile):
     remove_mailbox(saved, config.mailboxes[0]['id'])
     current = load_config(saved)
     assert [box['address'] for box in current.mailboxes] == ['second@gmail.com']
-    assert len(current.accounts) == 53
+    assert len(current.accounts) == 41
     assert document.read_bytes() == b'original'
     with pytest.raises(ValueError, match='letzte'):
         remove_mailbox(saved, current.mailboxes[0]['id'])
@@ -150,8 +150,40 @@ def test_interactive_menu_adds_another_mailbox(profile, monkeypatch):
     add_mailbox(saved, 'first@gmail.com')
     monkeypatch.setattr(interactive, 'prepare_manager_profile', lambda path: saved)
     monkeypatch.setattr('builtins.input', lambda prompt: 'second@gmail.com')
-    sequence = iter(['down', 'down', 'down', 'enter', 'enter', ('number', 3), 'esc'])
+    sequence = iter([('number', 13), 'enter', ('number', 3), 'esc'])
     output = io.StringIO()
     assert interactive.run(template, keys=lambda: next(sequence), out=output, today=date(2026,12,10)) == 0
     assert {box['address'] for box in load_config(saved).mailboxes} == {'first@gmail.com', 'second@gmail.com'}
     assert 'E-Mail-Konten verwalten' in output.getvalue()
+
+
+def test_scope_update_removes_old_generated_extras_but_preserves_files_and_custom_ids(profile):
+    from goco.models.vendors.catalog import RETIRED_SERVICES
+    template, root = profile
+    saved = prepare_profile(template, root)
+    add_mailbox(saved, 'first@gmail.com')
+    config = load_config(saved)
+    mailbox = config.mailboxes[0]
+    owner = config.accounts[0]['owner_id']
+    import hashlib
+    suffix = hashlib.sha256(mailbox['address'].encode()).hexdigest()[:10]
+    data = json.loads(saved.read_text())
+    for item in RETIRED_SERVICES:
+        data['accounts'].append(dict(item, id=item['id']+'-'+suffix, owner_id=owner,
+                                      collection='gmail', mailbox_id=mailbox['id']))
+    data['accounts'].append(dict(id='custom-account',vendor_id='custom',product='Custom Provider',
+                                 owner_id=owner,collection='gmail',mailbox_id=mailbox['id']))
+    saved.write_text(json.dumps(data))
+    config.storage_root.mkdir(parents=True)
+    old = config.storage_root/'old-original.pdf'
+    old.write_bytes(b'preserved original')
+    prepare_profile(template, root)
+    current = load_config(saved)
+    assert len(current.accounts)==42
+    assert current.account('custom-account')['product']=='Custom Provider'
+    assert not any(a['id']==item['id']+'-'+suffix for item in RETIRED_SERVICES for a in current.accounts)
+    assert old.read_bytes()==b'preserved original'
+    assert current.mailboxes==config.mailboxes
+    before=saved.read_bytes()
+    prepare_profile(template, root)
+    assert saved.read_bytes()==before

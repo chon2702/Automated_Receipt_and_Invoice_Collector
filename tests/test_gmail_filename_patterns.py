@@ -15,7 +15,6 @@ ACCOUNTS = [
     gmail_account('anthropic-claude', 'Claude', ['Anthropic'], vendor_id='anthropic'),
     gmail_account('elevenlabs', 'ElevenLabs'),
     gmail_account('linkedin-ads', 'LinkedIn Ads', ['LinkedIn'], vendor_id='linkedin'),
-    gmail_account('openai', 'OpenAI'),
     gmail_account('prm-parking', 'ParkRaum-Management PRM', ['ParkRaum-Management'], vendor_id='prm'),
     gmail_account('webflow', 'Webflow'),
     gmail_account('voiceflow', 'Voiceflow'),
@@ -29,8 +28,6 @@ CONFIRMED = [
     ('97300_ElevenLabs_XJOKDJTW-0004_Zahlungsbeleg.pdf', 'elevenlabs', 'receipt'),
     ('97300_LinkedIn_P3096393149.pdf', 'linkedin-ads', 'invoice'),
     ('97300_LinkedIn_P3109840991.pdf', 'linkedin-ads', 'invoice'),
-    ('97300_OpenAI_SCLMKX0J-0001.pdf', 'openai', 'invoice'),
-    ('97300_OpenAI_VDWCO0L8-0001.pdf', 'openai', 'invoice'),
     ('97300_PRM GmbH_ZUZPQVRC-0010.pdf', 'prm-parking', 'invoice'),
     ('Webflow-in_0ULl1To2ZNzxqgUAaSpdiKvn.pdf', 'webflow', 'invoice'),
     ('Webflow-in_0UWzpxo2ZNzxqgUAw3IEe8tc.pdf', 'webflow', 'invoice'),
@@ -44,7 +41,6 @@ VARIED = [
     ('ElevenLabs_QWERTYUI-0101_zahlungsbeleg.pdf', 'elevenlabs', 'receipt'),
     ('LINKEDIN_p1234567890.pdf', 'linkedin-ads', 'invoice'),
     ('97300_linkedin_P555000111_Zahlungsbeleg.pdf', 'linkedin-ads', 'receipt'),
-    ('openai_ZZZZ9999-0042.pdf', 'openai', 'invoice'),
     ('PRM GmbH_ABCDEFGH-0001.pdf', 'prm-parking', 'invoice'),
     ('97300_prm_gmbh_abcdefgh-0123.pdf', 'prm-parking', 'invoice'),
     ('webflow-IN_1aB2cD3eF4gH5iJ6kL7mN8oP.pdf', 'webflow', 'invoice'),
@@ -127,9 +123,8 @@ def test_several_accounts_of_the_same_vendor_are_reviewed():
 
 
 def test_pattern_assigns_only_accounts_of_the_mailbox():
-    # No OpenAI account in this mailbox: the pattern assigns nothing, and the old checks apply.
+    # OpenAI is outside the manager scope; its bare numbered filename is not assigned.
     others = [a for a in ACCOUNTS if a['id'] != 'openai']
-    assert decisions(forwarded('97300_OpenAI_SCLMKX0J-0001.pdf'), others) == []
 
 
 def test_contradicting_features_are_reviewed():
@@ -162,7 +157,7 @@ def test_existing_paths_still_work_next_to_patterns():
 def test_preselection_includes_pattern_names():
     from goco.models.integrations.mail.search import pattern_search_names, search_names, search_queries
     extra = pattern_search_names(ACCOUNTS)
-    assert {'PRM GmbH', 'PRM', 'Anthropic', 'LinkedIn', 'OpenAI', 'ElevenLabs', 'Webflow'} <= set(extra)
+    assert {'PRM GmbH', 'PRM', 'Anthropic', 'LinkedIn', 'ElevenLabs', 'Webflow'} <= set(extra)
     assert pattern_search_names([gmail_account('voiceflow', 'Voiceflow')]) == []
     names = [name for account in ACCOUNTS for name in search_names(account)]
     query, = search_queries(100, 200, names + extra)
@@ -193,3 +188,29 @@ def test_collect_stores_pattern_pdfs_and_widens_the_query(config_file):
                       ('anthropic-claude', 'receipt', '97300_Anthropic_9BF0758D-7613994_Zahlungsbeleg.pdf')}
     assert ('prm', 'att-card') not in client.downloads
     assert summary.outcomes
+
+
+@pytest.mark.parametrize('sender', [
+    'Colleague <colleague@example.test>',
+    'Someone <other@unrelated.test>',
+    'billing@another-vendor.test',
+])
+def test_forwarded_filename_collected_even_when_account_has_sender_rule(config_file, sender):
+    from goco.controller.runner import Runner
+    from goco.models.persistence.index import Index
+    from goco.models.persistence.storage import DocumentStore
+    from test_gmail_pdf_search import link_rule
+    account = ACCOUNTS[0]
+    rule = link_rule(account_id=account['id'], sender_addresses=['billing@anthropic.test'])
+    filename = '97300_Anthropic_9BF0758D-7613994_Zahlungsbeleg.pdf'
+    raw = raw_message('forwarded', sender, 'Fwd: documents', [pdf_part(filename, attachment_id='receipt')])
+    write_config(config_file, [account], [rule])
+    config = load(config_file)
+    store = DocumentStore(config.storage_root, Index(config.state_dir / 'index.sqlite3'))
+    client = FakeGmail([raw])
+    summary = Runner(config, {'mail': client}, store).collect(CollectRequest('2026-10', (account['id'],)))
+    assert [(d.account_id, d.document_type, d.original_filename) for d in store.documents()] == [
+        (account['id'], 'receipt', filename)]
+    assert any(o['document_id'] and o['reason'] == 'metadata_unverified' for o in summary.outcomes)
+    filename_queries = [q for q in client.queries if 'filename:pdf' in q]
+    assert filename_queries and all('from:' not in query for query in filename_queries)

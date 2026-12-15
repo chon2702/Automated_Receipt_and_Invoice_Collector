@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from .config import load_config, resolve_account_defaults
+from ..vendors.catalog import RETIRED_SERVICES
 from ..persistence.locking import WriterLock
 from ..persistence.storage import atomic_json
 
@@ -67,7 +68,22 @@ def prepare_profile(template, directory=None):
         data = _raw(path)
         accounts = resolve_account_defaults(data)
         catalog = resolve_account_defaults(_raw(template))
-        changed = False
+        # Remove only prior auto-generated provider accounts retired from the
+        # manager scope. Existing document files and user-owned custom IDs stay.
+        retired_ids = set()
+        for account in accounts:
+            for retired in RETIRED_SERVICES:
+                generated_id = re.fullmatch(re.escape(retired['id']) + r'(?:-[0-9a-f]{10})?', account['id'])
+                if (generated_id and account.get('collection') == 'gmail'
+                        and account['vendor_id'] == retired['vendor_id']
+                        and account['product'] == retired['product']):
+                    retired_ids.add(account['id'])
+        changed = bool(retired_ids)
+        if retired_ids:
+            accounts = [account for account in accounts if account['id'] not in retired_ids]
+            for group in ('rules', 'expectations'):
+                data[group] = [row for row in data[group] if row['account_id'] not in retired_ids]
+
         for box in data['mailboxes']:
             family = [a for a in accounts if a.get('mailbox_id') == box['id'] and a['collection'] == 'gmail']
             if not family:

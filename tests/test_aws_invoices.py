@@ -1,3 +1,4 @@
+from pdf_fixtures import valid_pdf
 import json
 
 import pytest
@@ -39,7 +40,7 @@ def test_aws_collection_paginates_and_preserves_originals(config_file, monkeypat
             return {"InvoicePDF": {"InvoiceId": InvoiceId, "DocumentUrl": InvoiceId}}
 
     monkeypatch.setattr(aws, "make_client", lambda profile: Client())
-    monkeypatch.setattr(aws, "download_pdf", lambda url, limit: b"%PDF-1.7 " + url.encode())
+    monkeypatch.setattr(aws, "download_pdf", lambda url, limit: valid_pdf(b"%PDF-1.7 " + url.encode()))
     runner = Runner(config, {}, store)
     request = CollectRequest("2026-10", (account["id"],))
     assert runner.collect(request).counts == {"saved": 2}
@@ -51,7 +52,7 @@ def test_aws_collection_paginates_and_preserves_originals(config_file, monkeypat
     assert {doc.metadata["period_end"] for doc in documents} == {"2026-10-31"}
     assert {doc.sources[0]["method"] for doc in documents} == {"aws"}
     assert {(store.root / doc.original_path).read_bytes() for doc in documents} == {
-        b"%PDF-1.7 first", b"%PDF-1.7 second",
+        valid_pdf(b"%PDF-1.7 first"), valid_pdf(b"%PDF-1.7 second"),
     }
 
 
@@ -92,12 +93,12 @@ def test_aws_refreshes_expired_pdf_url_and_preserves_primary_when_supplement_fai
         if url == "bad":
             raise aws.CollectionError("aws_pdf_download_failed")
         assert url == "fresh"
-        return b"%PDF-1.7 original"
+        return valid_pdf(b"%PDF-1.7 original")
 
     monkeypatch.setattr(aws, "download_pdf", download)
     documents = list(aws._invoice_documents(Client(), account,
                      {"InvoiceId": "example", "InvoiceType": "INVOICE"}, 2026, 10, 1000))
-    assert documents[0].content == b"%PDF-1.7 original"
+    assert documents[0].content == valid_pdf(b"%PDF-1.7 original")
     assert documents[1].reason == "aws_pdf_download_failed"
 
 

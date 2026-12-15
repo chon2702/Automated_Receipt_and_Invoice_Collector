@@ -18,10 +18,11 @@ from goco.models.integrations.mail.pdf_classification import (
 from goco.models.integrations.vendors.rules import match_rules
 from goco.models.integrations.vendors import load_collectors
 from goco.models.persistence.storage import atomic_json
+from goco.models.documents.pdf_text import PdfAdmissionError, safe_details
 
 
 class Runner:
-    def __init__(self, config, clients, store, progress=None, fetcher=None):
+    def __init__(self, config, clients, store, progress=None, fetcher=None, mailbox_errors=None):
         self.config = config
         self.clients = clients
         self.store = store
@@ -29,6 +30,7 @@ class Runner:
         self.progress = progress or (lambda mailbox_id, messages_checked: None)
         # Downloader for document links in mails; created on first real download only.
         self._fetcher = fetcher
+        self.mailbox_errors = mailbox_errors or {}
 
     @property
     def fetcher(self):
@@ -37,6 +39,10 @@ class Runner:
         return self._fetcher
 
     def collect(self, request):
+        with self.store.pdf_operation():
+            return self._collect(request)
+
+    def _collect(self, request):
         window = parse_month(request.month, self.config.timezone)
         started = utcnow()
         # A scan cannot certify messages which have not arrived yet. Freeze the
@@ -53,14 +59,18 @@ class Runner:
             return SourceRef('gmail', f'{mailbox_id}:{message_id}',
                              mailbox_id=mailbox_id, message_id=message_id)
 
-        def record(account, kind, reason, document=None, source_ref=None):
-            outcome = CollectionOutcome(account, kind, reason, document)
+        def record(account, kind, reason, document=None, source_ref=None, details=None):
+            outcome = CollectionOutcome(account, kind, reason, document, details=details)
             if source_ref is not None and not request.dry_run:
                 outcome.review_id = str(uuid.uuid4())
                 atomic_json(self.store.root / 'review' / (outcome.review_id + '.json'),
                             dict(schema_version=1, review_id=outcome.review_id,
-                                 account_id=account, reason=reason, source=asdict(source_ref)))
+                                 account_id=account, reason=reason, source=asdict(source_ref), details=details))
             outcomes.append(asdict(outcome))
+
+        def pdf_failure(account, error, source_ref, details=None):
+            record(account,error.outcome,str(error),source_ref=source_ref,
+                   details={**(details or {}),'pdf_validation':safe_details(error.assessment)})
 
         def coverage_record(account, success):
             end = elapsed_end if success else window.end_epoch
@@ -77,22 +87,27 @@ class Runner:
                 record(account['id'], 'manual_required', 'manual_account')
 
         mailbox_ids = list(dict.fromkeys(a['mailbox_id'] for a in selected if a['collection'] == 'gmail'))
-        # Accounts with link-notice rules keep the rule path; every other Gmail account
-        # is found by its product name and search aliases.
+        # Sender rules remain useful for notices, but every enabled Gmail account
+        # also participates in sender-independent attachment-name discovery.
         ruled_accounts = {r['account_id'] for r in self.config.rules}
         for mailbox_id in mailbox_ids:
             group = [a for a in selected if a.get('mailbox_id') == mailbox_id and a['collection'] == 'gmail']
             mailbox_accounts = {a['id'] for a in self.config.accounts
                                 if a.get('mailbox_id') == mailbox_id and a['collection'] == 'gmail'}
+            if mailbox_id in self.mailbox_errors:
+                for account in group:
+                    record(account['id'], 'auth_required', self.mailbox_errors[mailbox_id])
+                    coverage.append(coverage_record(account, False))
+                continue
             all_rules = [r for r in self.config.rules if r['account_id'] in mailbox_accounts]
             # All name-search accounts of the mailbox take part in vendor matching, so an
             # ambiguous PDF is detected even when only one account is selected.
             name_accounts = [a for a in self.config.accounts
-                             if a['id'] in mailbox_accounts and a['id'] not in ruled_accounts]
+                             if a['id'] in mailbox_accounts]
             usable = {a['id'] for a in group
                       if a['id'] not in ruled_accounts
                       or any(r['enabled'] and r['account_id'] == a['id'] for r in all_rules)}
-            usable_names = {a['id'] for a in group if a['id'] in usable and a['id'] not in ruled_accounts}
+            usable_names = set(usable)
             success = {a['id']: a['id'] in usable for a in group}
             for account in group:
                 if account['id'] not in usable:
@@ -105,6 +120,19 @@ class Runner:
                     record(account_id, 'review_required', 'received_window_not_elapsed')
                 coverage.extend(coverage_record(a, False) for a in group)
                 continue
+
+            def message_details(message, part=None):
+                details = dict(
+                    mailbox_id=mailbox_id,
+                    mailbox_address=self.config.mailbox(mailbox_id)['address'],
+                    message_id=message.message_id,
+                    subject=message.subject,
+                    sender=message.sender_header,
+                )
+                if part is not None:
+                    details['filename'] = part['filename']
+                    details['attachment_id'] = part.get('body', {}).get('attachmentId') or part.get('partId')
+                return details
 
             def collect_links(message, report_missing=True):
                 for item in decide_links(message, name_accounts):
@@ -120,7 +148,7 @@ class Runner:
                     account_id = targets[0]
                     if item.reason == 'no_document_link':
                         if report_missing:
-                            record(account_id, 'skipped', 'no_document_link')
+                            record(account_id, 'skipped', 'no_document_link', details=message_details(message))
                         continue
                     link_ref = link_source(mailbox_id, message, item.links[0])
                     # A link that was saved before is not called again: it may have expired by now.
@@ -139,15 +167,20 @@ class Runner:
                         success[account_id] = False
                         continue
                     candidate = build_link_candidate(item, accounts[account_id], fetched, link_ref)
-                    candidate, pdf_decision = classify_candidate(candidate, message, name_accounts)
+                    candidate, pdf_decision = classify_candidate(candidate, message, name_accounts, self.store.assess_pdf)
                     if candidate.account_id not in usable_names:
                         continue
                     if pdf_decision.reason != 'matched':
-                        record(account_id, 'review_required', pdf_decision.reason, source_ref=link_ref)
+                        record(account_id, 'failed' if (pdf_decision.pdf_validation or {}).get('structure')=='inconclusive' else 'review_required', pdf_decision.reason, source_ref=link_ref,
+                               details={**message_details(message), 'filename': candidate.original_filename,'pdf_validation':pdf_decision.pdf_validation})
                         success[account_id] = False
                         continue
                     try:
                         outcome = asdict(self.store.ingest(candidate))
+                    except PdfAdmissionError as error:
+                        pdf_failure(account_id,error,link_ref,message_details(message))
+                        success[account_id]=False
+                        continue
                     except ValueError:
                         record(account_id, 'review_required', 'invalid_document', source_ref=link_ref)
                         success[account_id] = False
@@ -162,14 +195,34 @@ class Runner:
                 fetch_attachment = client.get_attachment
                 if not request.dry_run:
                     attachment_decisions, fetch_attachment = pdf_decisions(
-                        message, name_accounts, attachment_decisions, client.get_attachment, self.config.max_bytes, usable_names)
+                        message, name_accounts, attachment_decisions, client.get_attachment, self.config.max_bytes, usable_names, self.store.assess_pdf)
                 # Mails whose PDFs are not invoices may still link to one; mails with an
                 # invoice PDF are handled by the attachment path alone.
-                if not any(item.reason != 'no_invoice_feature' for item in attachment_decisions):
+                if not any(item.reason not in ('no_invoice_feature','unrelated_pdf','pdf_text_unavailable') for item in attachment_decisions):
                     # A skipped PDF is already reported; then a missing link is not reported again.
                     collect_links(message, report_missing=not any(is_pdf(part) for part in message.attachments))
                 for item in attachment_decisions:
                     targets = [account_id for account_id in item.account_ids if account_id in usable_names]
+                    if item.reason=='unrelated_pdf':
+                        # Readable PDF without receipt evidence: listed, never a review.
+                        record('', 'skipped', item.reason, details=message_details(message, item.part))
+                        continue
+                    if item.reason in ('service_unrecognized','pdf_text_unavailable'):
+                        ref=attachment_source(mailbox_id,message,item.part)
+                        record('', 'review_required',item.reason,source_ref=ref,
+                               details={**message_details(message,item.part),'candidate_account_ids':sorted(usable_names)})
+                        for selected_id in usable_names:success[selected_id]=False
+                        continue
+                    # Assessment failure says nothing about which billing account owns it.
+                    if (item.pdf_validation or item.reason=='invalid_message_or_attachment') and len(set(item.account_ids)) != 1:
+                        affected=targets if item.account_ids else sorted(usable_names)
+                        if affected:
+                            ref=attachment_source(mailbox_id,message,item.part)
+                            record('', 'failed' if (item.pdf_validation or {}).get('structure')=='inconclusive' else 'review_required',
+                                   item.reason,source_ref=ref,details={**message_details(message,item.part),
+                                   'pdf_validation':item.pdf_validation,'candidate_account_ids':sorted(set(item.account_ids) or usable_names)})
+                            for selected_id in affected:success[selected_id]=False
+                        continue
                     if not targets:
                         continue
                     attachment_ref = attachment_source(mailbox_id, message, item.part)
@@ -179,12 +232,19 @@ class Runner:
                             success[account_id] = False
                         continue
                     account_id = targets[0]
-                    if item.reason in ('document_type_unclear', 'invalid_message_or_attachment'):
-                        record(account_id, 'review_required', item.reason, source_ref=attachment_ref)
+                    if item.pdf_validation:
+                        record(account_id,'failed' if item.pdf_validation['structure']=='inconclusive' else 'review_required',
+                               item.reason,source_ref=attachment_ref,details={**message_details(message,item.part),'pdf_validation':item.pdf_validation})
+                        success[account_id]=False
+                        continue
+                    if item.reason in ('document_type_unclear', 'invalid_message_or_attachment',
+                                       'pdf_text_timeout', 'pdf_text_worker_failed'):
+                        record(account_id, 'review_required', item.reason, source_ref=attachment_ref,
+                               details=message_details(message, item.part))
                         success[account_id] = False
                         continue
                     if item.reason == 'no_invoice_feature':
-                        record(account_id, 'skipped', 'no_invoice_feature')
+                        record(account_id, 'skipped', 'no_invoice_feature', details=message_details(message, item.part))
                         continue
                     if request.dry_run:
                         record(account_id, 'review_required', 'dry_run_potential_' + item.document_type)
@@ -198,6 +258,10 @@ class Runner:
                         continue
                     try:
                         outcomes.append(asdict(self.store.ingest(candidate)))
+                    except PdfAdmissionError as error:
+                        pdf_failure(account_id,error,candidate.source,message_details(message, item.part))
+                        success[account_id]=False
+                        continue
                     except ValueError:
                         record(account_id, 'review_required', 'invalid_document', source_ref=candidate.source)
                         success[account_id] = False
@@ -207,7 +271,7 @@ class Runner:
                 if client is None:
                     client = make_client(self.config.mailbox(mailbox_id), request.dry_run)
                 queries = []
-                if usable - usable_names:
+                if usable.intersection(ruled_accounts):
                     query = f'after:{window.start_epoch - 1} before:{elapsed_end}'
                     senders = sorted({address.casefold() for rule in all_rules
                                       if rule['enabled'] and rule['account_id'] in usable
@@ -226,8 +290,8 @@ class Runner:
                     queries.extend(search_queries(window.start_epoch, elapsed_end, names + pattern_names + company_search_names([a for a in name_accounts if a['id'] in usable_names])))
                     # Invoice mails without PDF attachment; hits of both families are merged below.
                     queries.extend(link_search_queries(window.start_epoch, elapsed_end, names))
-                    if any(a.get('company_only') and a['id'] in usable_names for a in name_accounts):
-                        queries.append(f'after:{window.start_epoch - 1} before:{elapsed_end} has:attachment filename:pdf')
+                    # Generic filenames and unindexed PDF text must reach local recognition.
+                    queries.append(f'after:{window.start_epoch - 1} before:{elapsed_end} has:attachment filename:pdf')
                 # Name search needs attachment names and message text even in a dry run;
                 # attachment contents are still never downloaded or decoded then.
                 metadata_only = request.dry_run and not usable_names
@@ -250,6 +314,10 @@ class Runner:
                                 # Use the server-returned identifier for actionable provenance.
                                 message_source = source(mailbox_id, message.message_id)
                                 if not window.start_epoch <= message.received_epoch < elapsed_end:
+                                    continue
+                                # A matching sender rule is never an attachment-owner rule.
+                                if usable_names and any(is_pdf(part) for part in message.attachments):
+                                    collect_named(message,client)
                                     continue
                                 decision = match_rules(message, all_rules)
                                 if decision.reason == 'ambiguous_account':
@@ -275,6 +343,10 @@ class Runner:
                                 for candidate in candidates:
                                     try:
                                         outcomes.append(asdict(self.store.ingest(candidate)))
+                                    except PdfAdmissionError as error:
+                                        pdf_failure(account_id,error,candidate.source,None)
+                                        success[account_id]=False
+                                        continue
                                     except ValueError:
                                         record(account_id, 'review_required', 'invalid_document', source_ref=candidate.source)
                                         success[account_id] = False
@@ -290,7 +362,7 @@ class Runner:
                         seen_tokens.add(next_token)
                         token = next_token
             except (AuthRequired, TransportError, OSError, sqlite3.Error) as exc:
-                reason = 'login_required' if isinstance(exc, AuthRequired) else 'collection_failed'
+                reason = str(exc) if isinstance(exc, AuthRequired) else 'collection_failed'
                 if isinstance(exc, TransportError) and str(exc) in {
                     'gmail_access_denied', 'gmail_daily_limit_exceeded', 'gmail_rate_limit_exceeded',
                     'gmail_retry_exhausted', 'gmail_response_too_large', 'gmail_network_failed',
@@ -332,6 +404,9 @@ class Runner:
                     if isinstance(item, DocumentCandidate):
                         try:
                             item = self.store.ingest(item)
+                        except PdfAdmissionError as error:
+                            pdf_failure(account_id,error,item.source,None)
+                            continue
                         except ValueError:
                             record(account_id, 'review_required', 'invalid_document', source_ref=item.source)
                             continue

@@ -21,6 +21,9 @@
     "collection": "gmail",
     "mailbox_id": "manager-gmail"
   },
+  "rules": [],
+  "expectations": [],
+  "persistent_profile": true,
   "accounts": [
     {
       "id": "anthropic-claude",
@@ -100,6 +103,11 @@
       "search_aliases": [
         "Microsoft"
       ]
+    },
+    {
+      "id": "miro",
+      "vendor_id": "miro",
+      "product": "Miro"
     },
     {
       "id": "motion",
@@ -297,96 +305,6 @@
       "id": "sprinto",
       "vendor_id": "sprinto",
       "product": "Sprinto"
-    },
-    {
-      "id": "openai",
-      "vendor_id": "openai",
-      "product": "OpenAI",
-      "search_aliases": [
-        "ChatGPT"
-      ]
-    },
-    {
-      "id": "adsimple",
-      "vendor_id": "adsimple",
-      "product": "AdSimple",
-      "search_aliases": [
-        "AddSimple"
-      ]
-    },
-    {
-      "id": "cyberlago",
-      "vendor_id": "cyberlago",
-      "product": "CyberLago"
-    },
-    {
-      "id": "stripe-fees",
-      "vendor_id": "stripe",
-      "product": "Stripe fees",
-      "search_aliases": [
-        "Stripe"
-      ]
-    },
-    {
-      "id": "amazon-retail",
-      "vendor_id": "amazon",
-      "product": "Amazon retail",
-      "search_aliases": [
-        "Amazon"
-      ]
-    },
-    {
-      "id": "dhl",
-      "vendor_id": "dhl",
-      "product": "DHL / Deutsche Post",
-      "search_aliases": [
-        "DHL",
-        "Deutsche Post"
-      ]
-    },
-    {
-      "id": "grundstoff",
-      "vendor_id": "grundstoff",
-      "product": "Grundstoff"
-    },
-    {
-      "id": "galaxus",
-      "vendor_id": "galaxus",
-      "product": "Galaxus"
-    },
-    {
-      "id": "uber",
-      "vendor_id": "uber",
-      "product": "Uber"
-    },
-    {
-      "id": "wirmachendruck",
-      "vendor_id": "wirmachendruck",
-      "product": "WIRmachenDRUCK"
-    },
-    {
-      "id": "grover",
-      "vendor_id": "grover",
-      "product": "Grover"
-    },
-    {
-      "id": "reev",
-      "vendor_id": "reev",
-      "product": "reev.com",
-      "search_aliases": [
-        "reev"
-      ]
-    },
-    {
-      "id": "shirtstore",
-      "vendor_id": "shirtstore",
-      "product": "Shirtstore",
-      "search_aliases": [
-        "BT Merchandising"
-      ]
     }
-  ],
-  "rules": [],
-  "expectations": [],
-  "persistent_profile": true
+  ]
 }

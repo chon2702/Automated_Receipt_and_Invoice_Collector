@@ -208,3 +208,77 @@ class RebuildIndex:
         with WriterLock(context.config.state_dir):
             result = context.index.rebuild(context.config.storage_root)
         return CommandResult(result)
+
+
+def _drive_mailbox(config, mailbox_id):
+    if mailbox_id:
+        return config.mailbox(mailbox_id)
+    if len(config.mailboxes) != 1:
+        raise ValueError('drive_mailbox_required')
+    return config.mailboxes[0]
+
+
+@dataclass(frozen=True)
+class SetDriveFolder:
+    """Save or change the Google Drive folder link of one mailbox account."""
+    link: str
+    mailbox_id: str | None = None
+    account: str | None = None
+
+    def execute(self, context):
+        import json
+        from goco.models.accounts.profiles import _save
+        from goco.models.integrations.drive import folder_id_from_link
+
+        folder_id = folder_id_from_link(self.link)
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        path = context.config.path
+        with WriterLock(context.config.state_dir):
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
+            row = next(box for box in data['mailboxes'] if box['id'] == mailbox['id'])
+            previous = row.get('drive_folder_url')
+            row['drive_folder_url'] = self.link.strip()
+            if self.account:
+                row['drive_account'] = self.account.strip()
+            _save(path, data)
+        return CommandResult({'mailbox_id': mailbox['id'], 'folder_id': folder_id, 'account': row.get('drive_account') or row['address'],
+                              'changed': previous is not None and previous != row['drive_folder_url']})
+
+
+@dataclass(frozen=True)
+class DriveLogin:
+    mailbox_id: str | None = None
+
+    def execute(self, context):
+        from goco.models.integrations.mail.auth import DRIVE_READONLY, CredentialStore, login
+
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        with WriterLock(context.config.state_dir):
+            login(mailbox, CredentialStore(), scope=DRIVE_READONLY)
+        from goco.models.integrations.mail.auth import drive_account
+        return CommandResult({'mailbox_id': mailbox['id'], 'address': drive_account(mailbox)})
+
+
+@dataclass(frozen=True)
+class DriveCheck:
+    mailbox_id: str | None = None
+
+    def execute(self, context):
+        from goco.controller.drive import DriveCollector
+
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        return CommandResult(DriveCollector(context.config, context.store, mailbox['id']).check())
+
+
+@dataclass(frozen=True)
+class DriveCollect:
+    mailbox_id: str | None = None
+
+    def execute(self, context):
+        from goco.controller.drive import DriveCollector
+
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        with WriterLock(context.config.state_dir):
+            summary, stats = DriveCollector(context.config, context.store, mailbox['id']).collect()
+        failed = any(item['outcome'] in ('failed', 'auth_required') for item in summary.outcomes)
+        return CommandResult({'summary': summary, 'stats': stats}, int(failed))

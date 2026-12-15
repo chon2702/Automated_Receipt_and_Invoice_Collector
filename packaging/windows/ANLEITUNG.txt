@@ -29,7 +29,7 @@ eingetragen sein. Fehlt die OAuth-Datei, zeigt das Programm den erwarteten
 Speicherort. Eine unter Konfiguration abgelegte Datei wird beim nächsten
 Start in das persönliche Profil übernommen, wenn dort noch keine vorliegt.
 
-Der Katalog enthält 51 Dienste und zwei Firmenkonten für unklare Dienste.
+Der Katalog enthält 39 Dienste und zwei Firmenkonten für unklare Dienste.
 Ein Suchkonto bestätigt noch keinen erfolgreichen Portaldownload.
 Unklare Dienste werden beim erkannten Unternehmen gesammelt. Bildscans ohne
 Text benötigen noch OCR.
@@ -40,3 +40,28 @@ ZIP mit Rechtsklick > Alle extrahieren entpacken und einen kurzen Zielpfad wähl
 Die Einrichtung liegt unter %LOCALAPPDATA%/goco_invoice_collector.
 Google-Anmeldungen liegen in der Windows-Anmeldeinformationsverwaltung.
 Bei einer Windows-Schutzmeldung die Herkunft des erhaltenen Pakets prüfen.
+
+
+Übersprungene Dateien
+Nach dem Ergebnis finden Sie die Liste Übersprungene Dateien und E-Mails.
+Dort stehen Dateiname, Postfach, Betreff, Absender und ein verständlicher Grund.
+Über den Gmail-Verweis können Sie die Nachricht im passenden Konto prüfen.
+
+
+Falls die Anmeldung für ein Postfach fehlschlägt, zeigt das Tool dessen Adresse
+und einen nächsten Schritt. Die anderen Postfächer werden weiter abgerufen.
+Nach der Korrektur können Sie denselben Monat erneut starten.
+
+
+Dauert die PDF-Auswertung länger als zehn Sekunden, wird sie für diese Datei
+beendet. Unter PDF-Auswertung zur Prüfung sehen Sie Dateiname und E-Mail-Bezug.
+Die weiteren Belege werden verarbeitet. Prüfen Sie die betreffende Datei
+manuell aus der Original-E-Mail.
+
+Monatsauswahl und Weiterleitungen
+Es stehen die letzten zwölf abgeschlossenen Monate einzeln zur Auswahl.
+Nach einem Abruf führt die vorausgewählte Option Hauptmenü mit Enter zurück
+zur Monatsauswahl. Belegordner öffnen und Beenden bleiben verfügbar.
+PDF-Belege mit erkennbarem Dienstnamen oder bekanntem Dateinamensmuster werden
+auch bei Weiterleitungen gefunden, unabhängig vom Absender. Dies gilt auch
+für Konten mit zusätzlichen Absenderregeln. Unklare Zuordnungen bleiben Prüffälle.

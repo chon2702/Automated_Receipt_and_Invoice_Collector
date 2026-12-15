@@ -165,3 +165,68 @@ monthly_output_failed and a repeated run retries the copy.
 PDF text extraction accepts recoverable format irregularities. Diagnostics from
 pypdf child loggers are scoped away from the interactive console. Truly unreadable
 PDFs retain the existing filename/email recognition and review behavior.
+
+
+## Skipped document details
+
+Text collection output and the interactive Windows/Mac interface show a separate
+list of skipped PDFs and billing emails. Each available entry includes original
+attachment filename, configured mailbox address, subject, sender, the reason
+and a Gmail message reference. A message without a recognizable attachment or
+document link is explicitly described as such.
+
+The machine-readable outcome has an optional details object with filename,
+mailbox_id, mailbox_address, message_id, attachment_id, subject and sender.
+The same details are retained in the existing runs/<run-id>.json protocol.
+Older runs without details remain readable and display a missing-details note.
+Dry runs provide the details in their output and continue to write no records.
+Skipped items do not create review tasks or store PDF copies.
+
+The Gmail reference selects the configured account and message. Opening it still
+requires access to that account in the browser. Control characters in displayed
+filenames, headers and identifiers are neutralized; identifiers in URLs are
+encoded. Original PDF bytes and collection decisions are unaffected.
+
+These diagnostics improve traceability. Mailbox login isolation is described
+below. PDF extraction uses the time limit described below.
+
+
+## Mailbox login isolation
+
+The interactive preflight attempts authentication independently for every configured
+Gmail mailbox. A failed consent, missing OAuth client, mismatched identity or vault
+error is passed to the runner as a mailbox-scoped error. That mailbox is not retried
+again in the same run. Each selected account belonging to it gets auth_required
+with the actual reason, and unsuccessful coverage. Other mailboxes continue.
+
+The summary and persisted run include successful collection and mailbox failures
+together. Exit status is nonzero if any mailbox failed. Explicit KeyboardInterrupt
+still cancels the run. The ordinary collect CLI already handles mailbox errors
+inside the runner and now also preserves the specific authentication reason.
+
+
+## PDF extraction time limit
+
+Each PDF text extraction runs in a separate Python worker on Windows and macOS.
+The parent sends the PDF over a pipe and allows ten seconds for worker startup,
+parsing and text extraction. At the deadline it kills and reaps the worker.
+A parser crash or invalid worker response is reported separately. No temporary
+PDF file is written. Windows workers do not open extra console windows.
+
+The existing 25 MiB input, page, decompressed-stream and extracted-text limits
+remain. This is a wall-clock limit, not a strict operating-system memory quota.
+A PDF can still consume significant memory inside its isolated worker before
+the deadline. Worker startup is included in the ten seconds.
+
+For a timed-out PDF that can be associated with an account, collection records
+pdf_text_timeout as a review case with the filename and Gmail reference. It
+does not automatically accept that PDF based only on its earlier filename match.
+Other attachments and mailboxes continue. A timeout does not establish successful
+coverage for the affected account. A document without vendor evidence cannot be
+assigned to an arbitrary account. The original email remains the retry source.
+Linked PDFs follow the same timeout decision and can be retrieved manually
+using the original billing email. A later rerun retries the extraction.
+
+Dry runs continue to skip PDF downloads and text extraction. KeyboardInterrupt
+kills any active PDF worker and propagates cancellation to the collection flow.
+Native Apple-silicon process launch and termination still require a Mac test.

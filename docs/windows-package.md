@@ -52,7 +52,7 @@ with `--forbid`. This ZIP is an input for `--refresh-runtimes`, not a package to
 
 ## What the manager sees
 
-1. The configured Gmail address, then the question "Für welchen Monat sollen die Belege abgerufen werden?" with the last three completed calendar months. The newest is preselected, and the time zone is the configured one. Arrow keys and Enter choose; Esc cancels before anything is retrieved.
+1. The configured Gmail address, then the question "Für welchen Monat sollen die Belege abgerufen werden?" with the last twelve completed calendar months. The newest is preselected, and the time zone is the configured one. Arrow keys and Enter choose; Esc cancels before anything is retrieved.
 2. The month and target folder, with "Abruf starten" and "Beenden".
 3. If the Gmail sign-in is missing, expired or for another account, the browser opens the Google consent and the same run continues afterwards. A progress line counts the e-mails checked.
 4. One line per vendor:

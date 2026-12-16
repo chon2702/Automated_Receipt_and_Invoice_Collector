@@ -50,9 +50,12 @@ def test_first_start_interface_saves_without_cli(first_profile):
             app.query_one('#setup-oauth', Input).value = str(oauth)
             await pilot.pause(0.05)
             app.query_one('#setup-save', Button).press()
-            await pilot.pause(0.1)
-            await app.workers.wait_for_complete()
-            await pilot.pause(0.05)
+            # the save worker ends the app itself; exiting may cancel the finished worker,
+            # so wait for the app's result instead of the worker
+            for _ in range(100):
+                await pilot.pause(0.05)
+                if app.return_value is not None:
+                    break
         assert app.return_value is True
     asyncio.run(scenario())
     assert not needs_setup(profile)

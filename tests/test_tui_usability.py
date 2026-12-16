@@ -69,15 +69,14 @@ def test_month_year_and_whole_year_controls(config_file, size):
             await app.workers.wait_for_complete()
             await pilot.pause(0.05)
             assert not app.query('#period')
-            app.query_one('#period-month', Select).value = 9
-            await pilot.click('#show-period')
+            app.query_one('#period-month', Select).value = 9  # selecting the month refreshes by itself
+            await pilot.pause(0.1)
             await app.workers.wait_for_complete()
             await pilot.pause(0.05)
             assert app.period == '2026-09'
-            assert '2026-08 bis 2026-10' in str(app.query_one('#scope-note', Static).render())
+            assert '2026-08 bis 2026-10' in app.scope_text()  # explained on demand via ⓘ Suchzeitraum
             app.query_one('#period-month', Select).value = 0
-            await pilot.pause(0.3)  # let the button's activation animation finish
-            await pilot.click('#show-period')
+            await pilot.pause(0.1)
             await app.workers.wait_for_complete()
             await pilot.pause(0.05)
             assert app.period == '2026'
@@ -86,8 +85,9 @@ def test_month_year_and_whole_year_controls(config_file, size):
             await pilot.pause(0.1)
             app.query_one('#pick-storage', Button).scroll_visible(animate=False)
             await pilot.pause(0.1)
-            assert app.screen.scroll_y == 0  # settings scroll locally; period/actions stay visible
-            assert app.query_one('#collect', Button).region.y >= 0
+            assert app.screen.scroll_y == 0  # settings scroll locally; navigation and period stay visible
+            assert app.query_one('#period-month', Select).region.y >= 0
+            assert app.query_one('#period-month', Select).region.height > 0
     asyncio.run(scenario())
 
 

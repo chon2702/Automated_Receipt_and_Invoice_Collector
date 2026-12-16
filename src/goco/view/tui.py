@@ -330,6 +330,21 @@ class PaymentDetail(ModalScreen):
         self.dismiss(('local', None))
 
 
+class NavContent(TabbedContent):
+    """Navigation tabs, then the period bar, then the selected view."""
+
+    def __init__(self, *args, between=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._between = between
+
+    def compose(self) -> ComposeResult:
+        parts = super().compose()
+        yield next(parts)  # the navigation tabs
+        if self._between is not None:
+            yield self._between
+        yield from parts
+
+
 class GocoApp(App):
     TITLE = 'GOCO Belege'
     CSS = """
@@ -339,15 +354,22 @@ class GocoApp(App):
     .title { text-style: bold; color: $primary; margin-bottom: 1; }
     .section { text-style: bold; margin-top: 1; }
     .muted { color: $foreground 80%; }
-    #actions { height: 3; }
-    #actions #period-year { width: 14; }
-    #actions #period-month { width: 20; }
-    #actions Select { min-width: 10; }
-    #actions Button { min-width: 10; width: 1fr; }
-    #operation { height: 1; color: $secondary; }
-    #scope-note { height: 2; color: $foreground 85%; }
+    ContentTabs { height: 2; }
+    Tab { color: $foreground 70%; padding: 0 2; }
+    Tab:hover { color: $foreground; }
+    Tab.-active, ContentTabs:focus Tab.-active { color: $background; background: $primary; text-style: bold; }
+    Underline > .underline--bar { color: $primary; background: $panel; }
+    #period-bar { height: 3; margin: 0 1; }
+    #period-bar #period-year { width: 14; }
+    #period-bar #period-month { width: 20; margin-left: 1; }
+    #period-bar Select { min-width: 10; }
+    #operation { width: 1fr; height: 3; content-align: left middle; padding: 0 2; color: $secondary; }
+    #scope-info { min-width: 19; width: 19; }
+    .actions { height: 3; margin: 0 1; }
+    .actions Button { width: 34; margin-right: 1; }
+    #overview-notes { margin: 1 1; }
     #filters { height: 3; margin: 0 1; }
-    #counts { height: 2; }
+    #filters Button { width: 18; min-width: 18; margin-left: 1; }
     #notice { max-height: 3; }
     #recovery.hidden { display: none; }
     .hidden { display: none; }
@@ -358,9 +380,8 @@ class GocoApp(App):
     #facts Label, #dialog Label { height: auto; width: 100%; }
     #facts { grid-columns: 19 1fr; }
     #filters Input { width: 1fr; min-width: 16; }
-    #filters Select { min-width: 15; }
-    #filters Select { width: 1fr; margin-left: 1; }
-    #counts { height: 2; margin: 0 2; color: $foreground 80%; }
+    #filters Select { width: 26; min-width: 15; margin-left: 1; }
+    #counts { height: auto; max-height: 2; margin: 0 2; color: $foreground 80%; }
     #notice { height: auto; margin: 0 1; padding: 0 1; background: $warning 15%; border-left: thick $warning; }
     #notice.hidden { display: none; }
     DataTable { height: 1fr; margin: 0 1; }
@@ -374,8 +395,8 @@ class GocoApp(App):
     #detail { width: 96%; max-width: 110; height: auto; max-height: 90%; padding: 1 2; border: thick $primary; background: $surface; }
     #facts { grid-size: 2; grid-columns: 24 1fr; grid-rows: auto; height: auto; }
     #candidates { height: auto; max-height: 12; margin: 0; }
-    .buttons { height: auto; min-height: 3; layout: grid; grid-size: 2; grid-columns: 1fr 1fr; grid-rows: 3; margin-top: 1; }
-    .buttons Button { margin-right: 1; }
+    .buttons { height: auto; min-height: 3; layout: grid; grid-size: 2; grid-columns: 34 34; grid-rows: 3; margin-top: 1; }
+    .buttons Button { width: 100%; margin-right: 1; }
     #settings Input, #export Select { width: 100%; }
     #settings Label, #export Label { margin-top: 1; }
     """
@@ -392,21 +413,18 @@ class GocoApp(App):
         self.overview, self.manual, self.shown_gaps = None, {}, set()
 
     def compose(self) -> ComposeResult:
+        from datetime import date
         yield Header(show_clock=False)
-        with Horizontal(id='actions'):
-            from datetime import date
-            year = int(self.period[:4])
-            yield Select([(str(y), y) for y in range(min(year, date.today().year - 10), max(year, date.today().year) + 1)],
-                         value=year, allow_blank=False, id='period-year')
-            yield Select([(name, n) for n, name in enumerate(MONTHS, 1)] + [('Ganzes Jahr', 0)],
-                         value=int(self.period[5:]) if len(self.period) == 7 else 0, allow_blank=False, id='period-month')
-            yield Button('Anzeigen', id='show-period')
-            yield Button('Abrufen', id='collect', variant='primary')
-            yield Button('Abgleichen', id='reconcile')
-            yield Button('ZIP export', id='export-now')
-        yield Static('Bereit', id='operation')
-        yield Static('', id='scope-note')
-        with TabbedContent(initial='payments', id='tabs'):
+        year = int(self.period[:4])
+        period_bar = Horizontal(
+            Select([(str(y), y) for y in range(min(year, date.today().year - 10), max(year, date.today().year) + 1)],
+                   value=year, allow_blank=False, id='period-year'),
+            Select([(name, n) for n, name in enumerate(MONTHS, 1)] + [('Ganzes Jahr', 0)],
+                   value=int(self.period[5:]) if len(self.period) == 7 else 0, allow_blank=False, id='period-month'),
+            Static('Bereit', id='operation'),
+            Button('ⓘ Suchzeitraum', id='scope-info'),
+            id='period-bar')
+        with NavContent(initial='payments', id='tabs', between=period_bar):
             with TabPane('Übersicht', id='overview'):
                 with VerticalScroll():
                     with Vertical(id='loading'):
@@ -414,33 +432,39 @@ class GocoApp(App):
                         yield ProgressBar(id='progress', show_eta=False)
                     with Horizontal(id='summary'):
                         pass
+                    with Horizontal(classes='actions'):
+                        yield Button('Belege abrufen', id='collect', variant='primary')
                     yield Static(id='overview-notes')
             with TabPane('Zahlungen', id='payments'):
                 yield Static(id='notice', classes='hidden')
-                yield Button('Fehlende Abrechnung ergänzen …', id='recovery', classes='hidden')
                 with Horizontal(id='filters'):
-                    yield Input(placeholder='Händler oder Anbieter suchen …', id='search')
-                    yield Select([], prompt='Karte', id='card')
+                    yield Input(placeholder='Suchen …', id='search')
                     yield Select([(s, s) for s in (FOUND, MISSING, REVIEW, UNASSIGNED, 'Gutschrift / Ausgleich')],
                                  prompt='Status', id='status')
+                    yield Button('Belege abrufen', id='collect-payments', variant='primary')
                 yield Label('', id='counts')
                 yield DataTable(id='table', cursor_type='row', zebra_stripes=True)
             with TabPane('Rechnungen', id='invoices'):
+                with Horizontal(classes='actions'):
+                    yield Button('PDF öffnen', id='open-invoice')
+                    yield Button('Belegordner öffnen', id='open-archive')
                 yield DataTable(id='invoice-table', cursor_type='row', zebra_stripes=True)
             with TabPane('Prüffälle', id='review'):
+                with Horizontal(classes='actions'):
+                    yield Button('Fehlende Abrechnung ergänzen …', id='recovery', classes='hidden', variant='warning')
+                    yield Button('Kartenabgleich erneut prüfen', id='reconcile')
                 yield DataTable(id='review-table', cursor_type='row', zebra_stripes=True)
             with TabPane('Export', id='export'):
                 with VerticalScroll():
-                    yield Label('Zeitraum')
+                    yield Label('ZIP-Zeitraum', classes='section')
                     yield Select([(period_label(self.period), self.period)] + ([(f'Jahr {self.period[:4]}', self.period[:4])] if len(self.period) == 7 else []),
                                  value=self.period, allow_blank=False, id='export-period')
-                    yield Label('ZIP wird im konfigurierten Belegordner unter exports gespeichert.')
-                    yield Label('Zielordner')
-                    yield Input(value=str(Path.home() / 'Documents' / 'goco_invoice_collector' / 'Belege' / 'exports'),
-                                id='export-dir', disabled=True)
                     with Horizontal(classes='buttons'):
                         yield Button('Belege als ZIP exportieren', variant='primary', id='do-export')
                         yield Button('Exportordner öffnen', id='pick-export')
+                    yield Label('Gespeichert im Belegordner unter exports:', classes='muted')
+                    yield Input(value=str(Path.home() / 'Documents' / 'goco_invoice_collector' / 'Belege' / 'exports'),
+                                id='export-dir', disabled=True)
             with TabPane('Einstellungen', id='settings'):
                 yield VerticalScroll(id='settings-body')
         yield Footer()
@@ -449,8 +473,7 @@ class GocoApp(App):
         self.register_theme(GOCO_DARK)
         self.register_theme(GOCO_LIGHT)
         self.theme = 'goco-dunkel'
-        self.sub_title = period_label(self.period)
-        self.update_scope_note()
+        self.update_title()
         table = self.screen_stack[0].query_one('#table', DataTable)
         for label, key, width in [('Datum', 'date', 10), ('Händler', 'merchant', 17),
                                   ('Karte', 'card', 5), ('Betrag', 'amount', 11), ('Status', 'status', 19)]:
@@ -489,10 +512,8 @@ class GocoApp(App):
 
     def show(self, overview):
         self.overview = overview
-        self.sub_title = period_label(self.period) + (f' · Angemeldet als {overview.user}' if overview.user else '')
+        self.update_title()
         self.screen_stack[0].query_one('#loading').display = False
-        cards = self.screen_stack[0].query_one('#card', Select)
-        cards.set_options([(label, card) for card, label in sorted(overview.cards.items())])
         self.refresh_table()
         self.fill_overview()
         self.fill_invoices()
@@ -516,13 +537,10 @@ class GocoApp(App):
 
     def visible_payments(self):
         search = self.screen_stack[0].query_one('#search', Input).value.strip().lower()
-        card_select, status_select = self.screen_stack[0].query_one('#card', Select), self.screen_stack[0].query_one('#status', Select)
-        card = None if card_select.is_blank() else card_select.value
+        status_select = self.screen_stack[0].query_one('#status', Select)
         status = None if status_select.is_blank() else status_select.value
         for p in self.overview.payments:
             if search and search not in (p.merchant + ' ' + p.provider + ' ' + p.merchant_label).lower():
-                continue
-            if card and p.card != card:
                 continue
             if status:
                 if status == 'Gutschrift / Ausgleich' and p.kind == PAYMENT:
@@ -541,11 +559,12 @@ class GocoApp(App):
             amount = Text(euro(p.amount), style='#aabbd0' if p.kind != PAYMENT else '', justify='right')
             table.add_row(day(p.booking_date), who, p.card_label.split(' · ')[0], amount, status_cell(p), key=p.key)
         payments = [p for p in shown if p.kind == PAYMENT]
+        count = lambda status: sum(p.status == status for p in payments)
+        other = len(shown) - len(payments)
         self.screen_stack[0].query_one('#counts', Label).update(
-            f'{len(shown)} Zeilen: {len(payments)} Zahlungen · '
-            f'{sum(p.kind == CREDIT for p in shown)} Gutschriften · '
-            f'{sum(p.kind == SETTLEMENT for p in shown)} Ausgleiche\n'
-            f'Auslandsentgelt bei {sum(bool(p.fee) for p in shown)} Zahlungen · Enter öffnet Details')
+            f'{len(payments)} Zahlungen: {count(FOUND)} gefunden · {count(REVIEW)} zu prüfen · '
+            f'{count(UNASSIGNED)} nicht zugeordnet · {count(MISSING)} fehlt'
+            + (f' · {other} Gutschriften/Ausgleiche' if other else ''))
 
     def fill_overview(self):
         o = self.overview
@@ -560,7 +579,7 @@ class GocoApp(App):
             summary.mount(Static(f'[b]{value}[/b]\n{title}', classes='card'))
         notes = [f'Zeitraum: {period_label(o.period)} ({day(o.start)} – {day(o.end)})',
                  f'Karten: {", ".join(o.cards.values())}',
-                 f'Belege im Suchzeitraum: {len(o.invoices)} eindeutige Originale (Abruf einen Monat davor bis einen Monat danach)',
+                 f'Belege im Suchzeitraum: {len(o.invoices)}',
                  'Kartenabgleich: ' + ('keine Abrechnungen vorhanden' if not o.cards else
                                        'vollständig' if o.complete else
                                        'unvollständig – eine Abrechnung fehlt' if o.open_gaps else
@@ -569,8 +588,7 @@ class GocoApp(App):
                    '(noch nicht geprüft)' for gap in o.gaps if gap.boundary],
                  f'{sum(p.kind == CREDIT for p in o.payments)} Gutschriften · '
                  f'{sum(p.kind == SETTLEMENT for p in o.payments)} Kartenausgleiche · '
-                 f'{sum(bool(p.fee) for p in o.payments)} Zahlungen mit separatem Auslandsentgelt',
-                 'Buchungsdatum bestimmt die Zahlungszeilen. Belegsuche folgt den vorhandenen Abrufordnern.']
+                 f'{sum(bool(p.fee) for p in o.payments)} Zahlungen mit separatem Auslandsentgelt']
         self.screen_stack[0].query_one('#overview-notes', Static).update('\n'.join(notes))
 
     def fill_invoices(self):
@@ -627,8 +645,11 @@ class GocoApp(App):
 
     def set_busy(self, busy, message):
         self.busy = busy
+        if not busy and getattr(self, 'pending_period', False):
+            self.pending_period = False
+            self.call_later(self.change_period)
         self.screen_stack[0].query_one('#operation', Static).update(message)
-        for selector in ('#collect', '#reconcile', '#show-period', '#export-now', '#do-export', '#recovery'):
+        for selector in ('#collect', '#collect-payments', '#reconcile', '#do-export', '#recovery'):
             self.screen_stack[0].query_one(selector, Button).disabled = busy
 
     def operation_error(self, error):
@@ -678,9 +699,12 @@ class GocoApp(App):
         else:
             self.notify('Vorgang abgeschlossen.')
 
-    @on(Button.Pressed, '#show-period')
+    @on(Select.Changed, '#period-year')
+    @on(Select.Changed, '#period-month')
     def change_period(self):
+        """A new month or year shows the local data at once; nothing is downloaded."""
         if self.busy:
+            self.pending_period = True
             return
         year = self.screen_stack[0].query_one('#period-year', Select).value
         month = self.screen_stack[0].query_one('#period-month', Select).value
@@ -691,9 +715,10 @@ class GocoApp(App):
         except ValueError:
             self.notify('Zeitraum bitte als JJJJ-MM oder JJJJ eingeben.', severity='warning')
             return
+        if value == self.period:
+            return
         self.period = value
-        self.sub_title = period_label(value)
-        self.update_scope_note()
+        self.update_title()
         options = [(period_label(value), value)]
         if len(value) == 7:
             options.append((f'Jahr {value[:4]}', value[:4]))
@@ -702,14 +727,22 @@ class GocoApp(App):
         export.value = value
         self.load()
 
-    def update_scope_note(self):
+    def update_title(self):
+        user = self.overview.user if self.overview else ''
+        self.sub_title = period_label(self.period) + (f' · Angemeldet als {user}' if user else '')
+
+    def scope_text(self):
         from goco.controller.collect_period import period_months
         from goco.controller.payments import _shift
         months = period_months(self.period, 'Europe/Berlin')
         before, after = _shift(months[0], -1)[0], _shift(months[-1], 1)[0]
-        self.screen_stack[0].query_one('#scope-note', Static).update(
-            f'Zahlungen / ZIP: {period_label(self.period)} · Belegsuche: {before} bis {after}\n'
-            'Nachbarmonate helfen bei der Zuordnung. ZIP enthält nur den gewählten Zeitraum.')
+        return (f'Zahlungen / ZIP: {period_label(self.period)} · Belegsuche: {before} bis {after}\n'
+                'Nachbarmonate helfen bei der Zuordnung. ZIP enthält nur den gewählten Zeitraum.')
+
+    @on(Button.Pressed, '#scope-info')
+    def scope_info(self):
+        self.notify(self.scope_text(), title='Suchzeitraum', timeout=12)
+
 
     @on(Button.Pressed, '#pick-storage')
     def pick_storage(self):
@@ -738,6 +771,7 @@ class GocoApp(App):
         self.screen_stack[0].query_one('#operation', Static).update(message)
 
     @on(Button.Pressed, '#collect')
+    @on(Button.Pressed, '#collect-payments')
     def collect(self):
         if self.workflows:
             self.run_operation(lambda: self.workflows.collect(self.period,
@@ -811,7 +845,17 @@ class GocoApp(App):
             self.call_from_thread(self.fill_settings)
         self.run_operation(perform, 'Einstellungen / Anmeldung werden geprüft …')
 
+    @on(Button.Pressed, '#open-invoice')
+    def open_selected_invoice(self):
+        table = self.screen_stack[0].query_one('#invoice-table', DataTable)
+        if not self.overview or not table.row_count:
+            self.notify('Keine Rechnung ausgewählt.', severity='warning')
+            return
+        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+        self.open_file(next(i for i in self.overview.invoices if i.document_id == key).path)
+
     @on(Button.Pressed, '#open-storage')
+    @on(Button.Pressed, '#open-archive')
     @on(Button.Pressed, '#pick-export')
     def open_folder(self, event):
         path = self.settings_config.storage_root
@@ -823,7 +867,6 @@ class GocoApp(App):
             self.notify('Der Ordner wird beim ersten Export angelegt.')
 
     @on(Input.Changed, '#search')
-    @on(Select.Changed, '#card')
     @on(Select.Changed, '#status')
     def filters_changed(self):
         if self.overview:
@@ -868,10 +911,9 @@ class GocoApp(App):
         self.open_file(invoice.path)
 
     @on(Button.Pressed, '#do-export')
-    @on(Button.Pressed, '#export-now')
     def export(self):
         if self.workflows:
-            period = self.screen_stack[0].query_one('#export-period', Select).value if self.screen_stack[0].query_one('#tabs', TabbedContent).active == 'export' else self.period
+            period = self.screen_stack[0].query_one('#export-period', Select).value
             self.run_operation(lambda: self.workflows.export(period), 'ZIP wird erstellt …')
 
     def open_file(self, path):

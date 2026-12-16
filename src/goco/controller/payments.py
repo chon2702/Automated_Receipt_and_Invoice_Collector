@@ -36,6 +36,7 @@ class Invoice:
     conflict: bool = False
     evidence: set = field(default_factory=set)
     aliases: list = field(default_factory=list)
+    owners: set = field(default_factory=lambda: {'*'})  # people it belongs to (receipt_scope); '*' = any
 
 
 @dataclass
@@ -88,6 +89,9 @@ class PeriodOverview:
     user: str = ''           # person identified by the Gmail address, if card_users.json exists
     user_problem: str = ''   # why nobody's card is shown
     card_owners: dict = field(default_factory=dict)  # card -> person (VA, VL) for the cards shown
+    context: str = ''        # Admin: the person whose data is shown (VA, VL)
+    unclear: list = field(default_factory=list)       # receipts of the months whose person is unknown
+    source_complete: dict = field(default_factory=dict)  # 'gmail'/'google_drive' -> searched completely
 
     @property
     def open_gaps(self):
@@ -123,7 +127,7 @@ def card_label(card, labels):
 
 
 def build_overview(config, store, period, months, read_text, manual=None, progress=lambda done, total: None,
-                   collection_complete=False, card_user=None):
+                   collection_complete=False, card_user=None, scope=None):
     """Payments of the period with invoice status; read_text(path) returns a PDF's text or ''."""
     from goco.controller.collect_period import card_labels
     from goco.controller.drive import STATEMENT_FOLDER
@@ -164,8 +168,12 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
             invoice = Invoice(doc.document_id, doc.vendor_id, providers.get(doc.vendor_id, doc.vendor_id),
                               services.get(doc.account_id.rsplit('-', 1)[0], ''), doc.original_filename, store.root / doc.original_path, [],
                               sorted({s.get('method', '') for s in doc.sources}), sha256=doc.sha256,
-                              document_type=doc.document_type, conflict=doc.conflict)
+                              document_type=doc.document_type, conflict=doc.conflict,
+                              owners=set() if scope is not None else {'*'})
             by_sha[doc.sha256] = invoices[doc.document_id] = invoice
+        if scope is not None:  # identical bytes from several sources: every source's owner counts
+            invoice.owners |= scope.owners(doc)
+            invoice.sources = sorted(set(invoice.sources) | {s.get('method', '') for s in doc.sources})
         if doc.vendor_id != invoice.vendor_id or doc.conflict:
             invoice.conflict = True
         if doc.document_id not in invoice.aliases:
@@ -233,11 +241,25 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
     for done, invoice in enumerate(pool, 1):
         invoice.evidence = total_evidence(read_text(invoice.path) or '')
         progress(done, len(pool))
-    assign_payments(payments, list(invoices.values()), manual, collection_complete)
+    assign_payments(payments, list(invoices.values()), manual, collection_complete,
+                    scope.allowed if scope is not None else None)
     payments = [p for p in payments if mine(p.card)]  # the other person's rows are never shown or counted
+    shown = sorted((p for p in payments if start <= p.booking_date <= end), key=lambda p: (p.booking_date, p.merchant, p.key))
     cards = {s.card: card_label(s.card, labels) for s in statements}
-    return PeriodOverview(period, months, start, end, sorted((p for p in payments if start <= p.booking_date <= end), key=lambda p: (p.booking_date, p.merchant, p.key)),
-                          sorted(invoices.values(), key=lambda i: (i.provider, i.filename)), gaps, cards, bool(statements) and not gaps, search, bool(collection_complete))
+    # Receipts of the selected months, and neighbouring-month ones only when they concern a shown payment.
+    own = set(card_user.cards) if card_user is not None else None
+    person = next(iter({scope.card_owner.get(c) for c in own} - {None}), None) if scope is not None and own else None
+    relevant = {i.document_id for p in shown for i in [p.invoice, *p.candidates] if i is not None}
+    def listed(invoice):
+        if scope is not None and not (scope.visible(invoice.owners, person) if person else '*' in invoice.owners):
+            return False
+        return bool(set(invoice.months) & set(months)) or invoice.document_id in relevant
+    unclear = [i for i in invoices.values() if scope is not None and not i.owners and set(i.months) & set(months)]
+    overview = PeriodOverview(period, months, start, end, shown,
+                              sorted((i for i in invoices.values() if listed(i)), key=lambda i: (i.provider, i.filename)),
+                              gaps, cards, bool(statements) and not gaps, search, bool(collection_complete))
+    overview.unclear = sorted(unclear, key=lambda i: (i.provider, i.filename))
+    return overview
 
 
 def _shift(month, delta):
@@ -303,7 +325,7 @@ def total_evidence(text):
     return evidence
 
 
-def assign_payments(payments, invoices, manual, collection_complete=False):
+def assign_payments(payments, invoices, manual, collection_complete=False, allowed=None):
     by_id = {ref: i for i in invoices for ref in [i.document_id, *i.aliases]}
     matches, claims = {}, {}
     for invoice in invoices:
@@ -311,7 +333,8 @@ def assign_payments(payments, invoices, manual, collection_complete=False):
     for p in payments:
         p.invoice = None
         p.candidates = [i for i in invoices if i.vendor_id == p.vendor_id
-                        and i.document_type in ('invoice', 'receipt')]
+                        and i.document_type in ('invoice', 'receipt')
+                        and (allowed is None or allowed(i.owners, p.card))]
         if p.kind != PAYMENT:
             continue
         value = abs(p.foreign_amount) if p.foreign_amount is not None else abs(p.amount)

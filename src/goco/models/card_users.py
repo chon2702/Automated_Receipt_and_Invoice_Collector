@@ -179,3 +179,39 @@ def resolve(config_path, config, emails=None, required=False):
         return with_card(identify(users, emails), users, folder_cards(config))
     except CardUserError as error:
         return replace(NOBODY, problem=str(error))
+
+
+def personal_entries(config_path, config):
+    """The single-card entries (VA, VL) with their cards; unreadable files give none."""
+    from goco.controller.collect_period import folder_cards
+    try:
+        users = load(path_for(config_path)) or []
+    except CardUserError:
+        return []
+    found = []
+    for user in users:
+        if user.more:
+            continue
+        try:
+            found.append(with_card(user, users, folder_cards(config)))
+        except CardUserError:
+            found.append(user)
+    return found
+
+
+def working_people(config_path, config, identity):
+    """People whose view a multi-card identity (Admin) may choose, in file order."""
+    if identity is None or not identity.more:
+        return []
+    return [u for u in personal_entries(config_path, config) if owns_folder(identity, u.statement_folder)]
+
+
+def working_context(config_path, config, identity, name):
+    """The person whose data is shown: the identity itself, or for Admin the chosen person (default: first)."""
+    if identity is None or not identity.more:
+        return identity
+    people = working_people(config_path, config, identity)
+    chosen = next((u for u in people if u.name == name), people[0] if people else None)
+    if chosen is None:
+        return replace(NOBODY, problem='card_users_ambiguous')
+    return chosen

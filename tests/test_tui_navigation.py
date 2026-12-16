@@ -46,7 +46,7 @@ def test_navigation_order_position_and_no_toolbar(config_file, size):
             assert not app.query(removed)
         assert len(app.query('Button').filter('#collect-payments')) == 1 and len([
             b for b in app.query(Button) if b.label.plain == 'Belege abrufen']) == 1  # exactly one collect action
-        assert not app.query_one('#card-filter').display or app.query_one('#card-filter').has_class('hidden')
+        assert not app.query('#card-filter')  # Admin chooses the person in Einstellungen, not here
         table = app.query_one('#table', DataTable)
         # header 3, navigation 1, period 3, coverage notice 2, filters 3, counts 1-2, footer 1
         assert table.region.height >= size[1] - 21  # the payment table gets the rest of the screen
@@ -86,7 +86,7 @@ def test_period_change_refreshes_without_collection(config_file):
 
 def test_context_actions_live_in_their_views(config_file):
     async def check(app, pilot, calls):
-        where = {'#collect-payments': 'payments', '#search': 'payments', '#card-filter': 'payments',
+        where = {'#collect-payments': 'payments', '#search': 'payments', '#import-statement': 'payments',
                  '#status': 'payments', '#open-invoice': 'invoices', '#open-archive': 'invoices',
                  '#recovery': 'review', '#reconcile': 'review', '#do-export': 'export', '#pick-export': 'export',
                  '#pick-storage': 'settings'}

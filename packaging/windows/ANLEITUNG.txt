@@ -43,8 +43,13 @@ Weitere Postfächer können unter Einstellungen hinzugefügt werden.
 
 Nutzer VA, VL und Admin
 Das Programm erkennt anhand der angemeldeten Gmail-Adresse, wer arbeitet.
-VA und VL sehen nur die Zahlungen der eigenen Kreditkarte. Admin sieht
-beide Karten und kann in Zahlungen nach „Alle Karten“, VA oder VL filtern.
+VA und VL sehen nur die eigene Kreditkarte, die Belege aus dem eigenen
+Kartenordner in Drive und ihr eigenes Gmail. Admin wählt unter Einstellungen
+die Ansicht VA oder VL; oben steht dann z. B. „Angemeldet als Admin · Ansicht VA“.
+Gmail bleibt dabei das Gmail von Admin. Karte, Drive-Ordner, Abgleich und ZIP
+gelten für die gewählte Person; die Auswahl bleibt nach dem Neustart erhalten.
+Drive-Belege außerhalb der Kartenordner gehören keiner Person: Sie werden nicht
+abgeglichen und erscheinen bei Admin unter Prüffälle als „Person unklar“.
 Die interne Ausgabe bringt die fertige card_users.json mit und legt sie beim
 ersten Start an; eine vorhandene Datei bleibt bei Updates unverändert.
 Nur ohne interne Ausgabe von Hand einrichten:
@@ -73,7 +78,13 @@ Oben wählt man die Ansicht (Zahlungen, Rechnungen, Prüffälle, Export,
 Einstellungen), darunter Jahr und Monat oder „Ganzes Jahr“. Die Auswahl
 zeigt sofort die vorhandenen Daten; dabei wird nichts abgerufen.
 „Belege abrufen“ in Zahlungen startet Gmail und Drive gleichzeitig mit
-sichtbarem Fortschritt und gleicht danach neu ab.
+sichtbarem Fortschritt, holt dabei immer auch die Kreditkartenabrechnungen der
+Person aus Drive und gleicht danach neu ab. Fehlt eine Abrechnung, steht über
+der Tabelle „Kreditkartenabrechnung für … fehlt“ mit „Abrechnung importieren“;
+nach dem Import wird ohne neuen Abruf abgeglichen.
+Die Spalte „Belege“ zeigt, wo der Beleg einer Zahlung gefunden wurde (Gmail,
+Drive, Import). „–“ heißt: vollständig gesucht, nichts Passendes; „Abruf offen“
+heißt: Gmail oder Drive wurde für den Zeitraum nicht vollständig durchsucht.
 Zur Belegzuordnung können Vor- und Folgemonat durchsucht werden.
 „ⓘ Details“ zeigt diesen Suchzeitraum und den Stand des Kartenabgleichs;
 der Suchzeitraum ist getrennt vom Zahlungs- und Exportzeitraum.

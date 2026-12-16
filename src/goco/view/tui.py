@@ -56,6 +56,20 @@ def status_cell(payment):
     return Text.assemble((mark + ' ', color), (payment.status, color))
 
 
+def evidence_cell(payment, complete):
+    """Where the payment's receipt was found: Gmail, Drive, an import; '–' or 'Abruf offen' if none."""
+    if payment.kind != PAYMENT:
+        return Text('')
+    invoice = payment.invoice
+    if invoice is None:
+        searched = all(complete.get(source) for source in ('gmail', 'google_drive'))
+        return Text('–' if searched else 'Abruf offen', style='#aabbd0' if searched else 'yellow')
+    methods = set(invoice.sources)
+    found = [name for name, keys in (('Gmail', {'gmail', 'gmail_link'}), ('Drive', {'google_drive'}),
+                                     ('Import', {'manual'})) if methods & keys]
+    return Text(' '.join(found) or 'Anbieter', style='green')
+
+
 def local_pdf_path(raw):
     """A path as users paste it: quoted, file:// URL, %20-encoded, with umlauts."""
     text = (raw or '').strip().strip('"').strip("'")
@@ -402,7 +416,11 @@ class GocoApp(App):
     #facts { grid-columns: 19 1fr; }
     #filters Input { width: 1fr; min-width: 10; }
     #filters Select { width: 26; min-width: 15; margin-left: 1; }
-    #filters #card-filter { width: 20; min-width: 20; }
+    #notice-bar { height: auto; }
+    #notice-bar.hidden { display: none; }
+    #notice-bar #notice { width: 1fr; }
+    #import-statement { min-width: 26; }
+    #import-statement.hidden { display: none; }
     #counts { width: 1fr; height: auto; max-height: 2; margin: 0 2; color: $foreground 80%; }
     #notice { height: auto; margin: 0 1; padding: 0 1; background: $warning 15%; border-left: thick $warning; }
     #notice.hidden { display: none; }
@@ -452,14 +470,13 @@ class GocoApp(App):
                 with Vertical(id='loading'):
                     yield Label('Zahlungen und Rechnungen werden geladen …', id='loading-text')
                     yield ProgressBar(id='progress', show_eta=False)
-                yield Static(id='notice', classes='hidden')
+                with Horizontal(id='notice-bar', classes='hidden'):
+                    yield Static(id='notice', classes='hidden')
+                    yield Button('Abrechnung importieren', id='import-statement', variant='warning', classes='hidden')
                 with Horizontal(id='filters'):
                     yield Input(placeholder='Suchen …', id='search')
                     yield Select([(s, s) for s in (FOUND, MISSING, REVIEW, UNASSIGNED, 'Gutschrift / Ausgleich')],
                                  prompt='Status', id='status')
-                    # only for a person with several cards (Admin); VA and VL see their own card only
-                    yield Select([('Alle Karten', 'all')], value='all', allow_blank=False, id='card-filter',
-                                 classes='hidden')
                     yield Button('Belege abrufen', id='collect-payments', variant='primary')
                 yield Label('', id='counts')
                 yield DataTable(id='table', cursor_type='row', zebra_stripes=True)
@@ -494,8 +511,8 @@ class GocoApp(App):
         self.theme = 'goco-dunkel'
         self.update_title()
         table = self.screen_stack[0].query_one('#table', DataTable)
-        for label, key, width in [('Datum', 'date', 10), ('Händler', 'merchant', 17),
-                                  ('Karte', 'card', 5), ('Betrag', 'amount', 11), ('Status', 'status', 19)]:
+        for label, key, width in [('Datum', 'date', 8), ('Händler', 'merchant', 13), ('Betrag', 'amount', 11),
+                                  ('Belege', 'evidence', 11), ('Status', 'status', 19)]:
             table.add_column(label, key=key, width=width)
         self.screen_stack[0].query_one('#invoice-table', DataTable).add_columns('Anbieter', 'Dienst', 'Rechnung', 'Abgerufen für',
                                                                'Quelle', 'Zuordnung')
@@ -539,7 +556,6 @@ class GocoApp(App):
         self.overview = overview
         self.update_title()
         self.screen_stack[0].query_one('#loading').display = False
-        self.fill_card_filter()
         self.refresh_table()
         self.fill_invoices()
         self.fill_review()
@@ -550,36 +566,22 @@ class GocoApp(App):
             notice.remove_class('hidden')
         elif overview.open_gaps:
             gap = overview.open_gaps[0]
-            more = f' (+{len(overview.open_gaps) - 1} weitere)' if len(overview.open_gaps) > 1 else ''
-            notice.update(Text.assemble(('▲ Kreditkartenabrechnung fehlt: ', 'bold yellow'),
-                                        f'{gap.card_label.replace("…", "Karte …")}, {day(gap.first)}'
-                                        + (f'–{day(gap.last)}' if gap.last != gap.first else '') + more
-                                        + '  ·  Der Abgleich ist für diese Karte noch nicht vollständig.'))
+            months = sorted({f'{d:%Y-%m}' for g in overview.open_gaps for d in (g.first, g.last)})
+            label = ', '.join(period_label(m) for m in months)
+            notice.update(Text.assemble((f'▲ Kreditkartenabrechnung für {label} fehlt. ', 'bold yellow'),
+                                        f'{gap.card_label.replace("…", "Karte …")} · Abgleich unvollständig.'))
             notice.remove_class('hidden')
         else:
             notice.add_class('hidden')
+        self.screen_stack[0].query_one('#notice-bar').set_class(notice.has_class('hidden'), 'hidden')
+        self.screen_stack[0].query_one('#import-statement', Button).set_class(not bool(overview.open_gaps), 'hidden')
         self.screen_stack[0].query_one('#recovery', Button).set_class(not bool(overview.open_gaps), 'hidden')
-
-    def fill_card_filter(self):
-        owners = getattr(self.overview, 'card_owners', {}) or {}
-        select = self.screen_stack[0].query_one('#card-filter', Select)
-        chosen = select.value
-        cards = sorted(owners, key=lambda card: (owners[card], card))
-        select.set_options([('Alle Karten', 'all')]
-                           + [((f'{owners[c]} …{c}' if owners[c] else f'Karte …{c}'), c) for c in cards])
-        select.value = chosen if chosen in cards else 'all'
-        select.set_class(len(cards) < 2, 'hidden')
 
     def visible_payments(self):
         search = self.screen_stack[0].query_one('#search', Input).value.strip().lower()
         status_select = self.screen_stack[0].query_one('#status', Select)
         status = None if status_select.is_blank() else status_select.value
-        card_select = self.screen_stack[0].query_one('#card-filter', Select)
-        card = None if card_select.has_class('hidden') or card_select.value in (None, 'all', Select.BLANK) \
-            else card_select.value
         for p in self.overview.payments:
-            if card and p.card != card:
-                continue
             if search and search not in (p.merchant + ' ' + p.provider + ' ' + p.merchant_label).lower():
                 continue
             if status:
@@ -597,14 +599,24 @@ class GocoApp(App):
             label = p.provider or p.merchant_label or p.merchant[:28]
             who = Text({'Amazon Web Services': 'AWS', 'ParkRaum-Management': 'ParkRaum-Management'}.get(label, label), style='bold')
             amount = Text(euro(p.amount), style='#aabbd0' if p.kind != PAYMENT else '', justify='right')
-            table.add_row(day(p.booking_date), who, p.card_label.split(' · ')[0], amount, status_cell(p), key=p.key)
+            table.add_row(f'{p.booking_date:%d.%m.%y}', who, amount,
+                          evidence_cell(p, getattr(self.overview, 'source_complete', {}) or {}), status_cell(p), key=p.key)
         payments = [p for p in shown if p.kind == PAYMENT]
         count = lambda status: sum(p.status == status for p in payments)
         other = len(shown) - len(payments)
+        statement = self.statement_status()
         self.screen_stack[0].query_one('#counts', Label).update(
-            f'{len(payments)} Zahlungen: {count(FOUND)} gefunden · {count(REVIEW)} zu prüfen · '
+            (statement + ' · ' if statement else '') + f'{len(payments)} Zahlungen: {count(FOUND)} gefunden · {count(REVIEW)} zu prüfen · '
             f'{count(UNASSIGNED)} nicht zugeordnet · {count(MISSING)} fehlt'
             + (f' · {other} Gutschriften/Ausgleiche' if other else ''))
+
+    def statement_status(self):
+        """Compact card statement state for the counts line."""
+        o = self.overview
+        if o is None or o.user_problem or o.open_gaps:
+            return ''  # the notice above the table explains it
+        cards = ', '.join(c.split(' · ')[0] for c in o.cards.values())
+        return f'Abrechnung {cards} ✓' if cards else 'Keine Abrechnung'
 
     def coverage_notes(self):
         """Period and card coverage details, shown on demand (ⓘ Details)."""
@@ -613,7 +625,10 @@ class GocoApp(App):
             return []
         return [f'Zeitraum: {period_label(o.period)} ({day(o.start)} – {day(o.end)})',
                  f'Karten: {", ".join(o.cards.values())}',
-                 f'Belege im Suchzeitraum: {len(o.invoices)}',
+                 f'Belege des Zeitraums: {len(o.invoices)}'
+                 + (f' · {len(o.unclear)} ohne eindeutige Person (nicht im Abgleich)' if getattr(o, 'unclear', None) else ''),
+                 'Belegsuche: ' + ', '.join(f'{name} ' + ('vollständig' if (o.source_complete or {}).get(key) else 'nicht vollständig')
+                                            for name, key in (('Gmail', 'gmail'), ('Drive', 'google_drive'))),
                  'Kartenabgleich: ' + ('keine Abrechnungen vorhanden' if not o.cards else
                                        'vollständig' if o.complete else
                                        'unvollständig – eine Abrechnung fehlt' if o.open_gaps else
@@ -647,6 +662,11 @@ class GocoApp(App):
             if p.kind == PAYMENT and p.status != FOUND:
                 table.add_row(day(p.booking_date), p.provider or p.merchant[:34], Text(euro(p.amount), justify='right'),
                               status_cell(p), f'{todo[p.status]} · {p.reason}', key=p.key)
+        if self.workflows and self.workflows.people:  # Admin: receipts no person can be named for
+            for invoice in getattr(self.overview, 'unclear', []):
+                table.add_row(', '.join(invoice.months), invoice.provider, '', Text('? Person unklar', style='yellow'),
+                              f'Beleg {invoice.filename[:40]} liegt in keinem Personenordner · nicht im Abgleich',
+                              key='unclear|' + invoice.document_id)
 
     def fill_settings(self):
         from goco.models.accounts.config import load_config
@@ -658,6 +678,16 @@ class GocoApp(App):
             body.mount(Label('Die Einstellungen konnten nicht gelesen werden.'))
             return
         self.settings_config = config
+        people = self.workflows.people if self.workflows else []
+        if people:  # Admin only: whose card, Drive folders and receipts are shown
+            body.mount(Label('Ansicht', classes='section'))
+            current = self.workflows.card_user.name if self.workflows.card_user else people[0].name
+            body.mount(Select([(f'{u.name} · Karte …{u.card}' if u.card else u.name, u.name) for u in people],
+                              value=current if current in {u.name for u in people} else people[0].name,
+                              allow_blank=False, id='working-context'))
+            body.mount(Label(f'Gmail bleibt das angemeldete Konto ({self.workflows.identity.name}).', classes='muted'))
+            body.mount(Label('Kreditkarte, Drive-Ordner, Abgleich und ZIP gelten für die gewählte Person.',
+                             classes='muted'))
         body.mount(Label('Gmail-Konten', classes='section'))
         body.mount(Select([(b['address'], b['id']) for b in config.mailboxes], id='mailbox', prompt='Konto auswählen',
                           value=config.mailboxes[0]['id'] if config.mailboxes else Select.NULL))
@@ -762,6 +792,9 @@ class GocoApp(App):
 
     def update_title(self):
         user = self.overview.user if self.overview else ''
+        context = getattr(self.overview, 'context', '') if self.overview else ''
+        if user and context:
+            user = f'{user} · Ansicht {context}'
         self.sub_title = period_label(self.period) + (f' · Angemeldet als {user}' if user else '')
         header = self.screen_stack[0].query_one('#app-header')
         narrow = header.has_class('narrow')
@@ -835,6 +868,7 @@ class GocoApp(App):
             self.run_operation(lambda: self.workflows.reconcile(self.period), 'Abgleich ohne erneuten Abruf …')
 
     @on(Button.Pressed, '#recovery')
+    @on(Button.Pressed, '#import-statement')
     def recovery(self):
         if self.overview and self.overview.open_gaps:
             self.recover(self.overview.open_gaps[0])
@@ -858,6 +892,14 @@ class GocoApp(App):
                     self.workflows.assign(payment, ref)
                 self.run_operation(import_and_assign, 'Rechnung wird geprüft und importiert …')
         self.push_screen(ImportDialog(accounts), chosen)
+
+    @on(Select.Changed, '#working-context')
+    def context_changed(self, event):
+        if not self.workflows or event.value is Select.BLANK:
+            return
+        if self.workflows.card_user is not None and event.value == self.workflows.card_user.name:
+            return
+        self.run_operation(lambda: self.workflows.set_context(event.value), f'Ansicht {event.value} wird geladen …')
 
     @on(Select.Changed, '#mailbox')
     def mailbox_changed(self, event):
@@ -920,7 +962,6 @@ class GocoApp(App):
 
     @on(Input.Changed, '#search')
     @on(Select.Changed, '#status')
-    @on(Select.Changed, '#card-filter')
     def filters_changed(self):
         if self.overview:
             self.refresh_table()
@@ -928,7 +969,8 @@ class GocoApp(App):
     @on(DataTable.HeaderSelected, '#table')
     def sort(self, event):
         keys = {'date': lambda p: p.booking_date, 'merchant': lambda p: (p.provider or '~', p.merchant),
-                'amount': lambda p: p.amount, 'status': lambda p: (p.kind, p.status), 'card': lambda p: p.card}
+                'amount': lambda p: p.amount, 'status': lambda p: (p.kind, p.status),
+                'evidence': lambda p: sorted(p.invoice.sources) if p.invoice else []}
         key = keys.get(event.column_key.value)
         if key:
             self.reverse = not getattr(self, 'reverse', True)
@@ -939,6 +981,10 @@ class GocoApp(App):
     @on(DataTable.RowSelected, '#review-table')
     def open_detail(self, event):
         key = event.row_key.value
+        if key.startswith('unclear|'):
+            invoice = next(i for i in self.overview.unclear if i.document_id == key[8:])
+            self.open_file(invoice.path)
+            return
         if key.startswith('gap|'):
             self.recover(self.overview.open_gaps[int(key[4:])])
             return

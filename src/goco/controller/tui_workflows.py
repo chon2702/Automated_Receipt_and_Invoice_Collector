@@ -33,11 +33,39 @@ class Workflows:
                                    self.config.max_bytes)
         self.assignments = AssignmentStore(self.config.state_dir)
         from goco.models import card_users
-        self.card_user = card_users.resolve(self.config_path, self.config,
-                                            None if self.signed_in_email is None else [self.signed_in_email],
-                                            self.require_card_users)
+        from goco.models.receipt_scope import ReceiptScope, drive_folders
+        # identity: the signed-in person (VA, VL or Admin); card_user: the person whose data is
+        # shown. Admin chooses VA or VL in Einstellungen; the Gmail connection stays Admin's.
+        self.identity = card_users.resolve(self.config_path, self.config,
+                                           None if self.signed_in_email is None else [self.signed_in_email],
+                                           self.require_card_users)
+        self.people = card_users.working_people(self.config_path, self.config, self.identity)
+        self.card_user = card_users.working_context(self.config_path, self.config, self.identity,
+                                                    self.saved_context())
         self.user_problem = self.card_user.problem if self.card_user is not None else ''
+        self.receipt_scope = None
+        if self.identity is not None:
+            entries = card_users.personal_entries(self.config_path, self.config)
+            self.receipt_scope = ReceiptScope({u.name: (u.folders, u.cards) for u in entries}, drive_folders(self.config),
+                                      [m['id'] for m in self.config.mailboxes])
         self.context = Context(self.config, self.store, self.store.index, self.card_user)
+
+    @property
+    def context_path(self):
+        return self.config.state_dir / 'working_context.json'
+
+    def saved_context(self):
+        try:
+            return json.loads(self.context_path.read_text(encoding='utf-8')).get('person')
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def set_context(self, name):
+        """Admin only: show VA's or VL's data; kept locally for the next start."""
+        if name not in {u.name for u in self.people}:
+            raise ValueError('context_unknown')
+        atomic_json(self.context_path, {'schema_version': 1, 'person': name})
+        self.refresh()
 
     def scope(self, period):
         months = period_months(period, self.config.timezone)
@@ -50,17 +78,19 @@ class Workflows:
 
     @property
     def coverage_path(self):
-        return self.config.state_dir / 'payment-collection-coverage.json'
+        # Per person: each person's collection covers other Drive folders.
+        name = self.card_user.name if self.card_user is not None and self.card_user.name else ''
+        return self.config.state_dir / ('payment-collection-coverage' + (f'-{name}' if name else '') + '.json')
 
     def run_fingerprint(self):
         rows = [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted((self.store.root / 'runs').glob('*.json'))]
         return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
-    def coverage(self):
+    def coverage(self, key='months'):
         if not self.coverage_path.exists():
             return {}
         data = json.loads(self.coverage_path.read_text(encoding='utf-8'))
-        return data.get('months', {}) if (data.get('config_sha256') == self.fingerprint
+        return data.get(key, {}) if (data.get('config_sha256') == self.fingerprint
                 and data.get('runs_sha256') == self.run_fingerprint()) else {}
 
     def overview(self, period, progress=lambda done, total: None):
@@ -74,9 +104,15 @@ class Workflows:
             return self.cache[key]
         complete_vendors = {a['vendor_id'] for a in self.config.accounts if a['collection'] == 'gmail'} if complete else set()
         overview = build_overview(self.config, self.store, period, period_months(period, self.config.timezone),
-                                  text, self.assignments.load(), progress, complete_vendors, self.card_user)
+                                  text, self.assignments.load(), progress, complete_vendors, self.card_user,
+                                  self.receipt_scope)
+        by_source = self.coverage('sources')
+        overview.source_complete = {source: all((by_source.get(month) or {}).get(source) is True
+                                                for month in self.scope(period))
+                                    for source in ('gmail', 'google_drive')}
         if self.card_user is not None:
-            overview.user = self.card_user.name
+            overview.user = self.identity.name if self.identity is not None else self.card_user.name
+            overview.context = self.card_user.name if self.people else ''
             overview.user_problem = self.user_problem or ('' if self.card_user.cards else 'card_user_no_statements')
             from goco.models.card_users import card_owners
             overview.card_owners = card_owners(self.config_path, self.card_user)
@@ -91,15 +127,20 @@ class Workflows:
         with WriterLock(self.config.state_dir):
             coverage = self.coverage()
             previous = coverage.copy()
+            runs_before = self.run_fingerprint()
             targets = [(period, central)] + [(month, [month]) for month in (months[0], months[-1])
                                             if previous.get(month) is not True]
             requested = {month for _, group in targets for month in group}
             # Invalidate first; interrupted or later failing scans cannot leave stale success.
             for month in requested:
                 coverage[month] = False
+            sources = self.coverage('sources')
+            for month in requested:
+                sources[month] = {'gmail': False, 'google_drive': False}
             def save():
                 atomic_json(self.coverage_path, {'schema_version': 1, 'config_sha256': self.fingerprint,
-                                                'months': coverage, 'runs_sha256': self.run_fingerprint()})
+                                                'months': coverage, 'sources': sources,
+                                                'runs_sha256': self.run_fingerprint()})
             save()
             clients, errors = connect_drive(self.config, interactive=False)
             for target, covered in targets:
@@ -119,9 +160,27 @@ class Workflows:
                         and item.get('end_epoch', 0) >= window.end_epoch
                         for item in getattr(summary, 'coverage', [])) for account in accounts)
                     coverage[month] = bool(source_ok and not summary.failed and not unresolved and gmail_complete)
+                    # Per source: a failed source is "not searched", not "searched without result".
+                    status = lambda name: getattr(summary.sources.get(name), 'status', 'not_configured')
+                    sources[month] = {'gmail': bool(status('gmail') == 'completed' and gmail_complete),
+                                      'google_drive': status('google_drive') in ('completed', 'not_configured')}
                 save()
                 results.append(summary)
+            self.carry_other_coverage(runs_before)
         return results
+
+    def carry_other_coverage(self, runs_before):
+        """This app's own runs for one person keep the other people's coverage valid (it covers other folders)."""
+        for path in self.config.state_dir.glob('payment-collection-coverage-*.json'):
+            if path == self.coverage_path:
+                continue
+            try:
+                data = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if data.get('runs_sha256') == runs_before and data.get('config_sha256') == self.fingerprint:
+                data['runs_sha256'] = self.run_fingerprint()
+                atomic_json(path, data)
 
     def check_connections(self, mailbox_id):
         from goco.controller.guided import _connect
@@ -180,4 +239,11 @@ class Workflows:
         return ReconcilePeriod(period, (path,) if path else (), drive, self.card_user).execute(self.context)
 
     def export(self, period):
-        return ExportPeriod(period).execute(self.context).data
+        """ZIP of the period's receipts of the person shown (all receipts without card_users.json)."""
+        if self.receipt_scope is None:
+            return ExportPeriod(period).execute(self.context).data
+        months = period_months(period, self.config.timezone)
+        person = self.card_user.name if self.card_user is not None else ''
+        include = lambda doc: self.receipt_scope.visible(self.receipt_scope.owners(doc), person)
+        with WriterLock(self.config.state_dir):
+            return self.store.export_period_zip(period, months, include=include, label=person or None)

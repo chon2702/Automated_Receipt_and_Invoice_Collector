@@ -126,6 +126,9 @@ class DriveCollector:
         started, outcomes, files = utcnow(), [], client.pdf_files(folder_id)
         stats = {'files': len(files), 'downloaded': 0, 'unchanged': 0, 'outside_period': 0, 'period_unknown': 0,
                  'statements': 0, 'statements_downloaded': 0}
+        # Top-level folder of every listed file: later shows whose receipt an archived Drive file is.
+        from goco.models.receipt_scope import top_folder
+        state['folders'] = {item['id']: top_folder(item.get('folder_path')) for item in files}
 
         def record(account, kind, reason, document=None, source=None, details=None):
             outcome = CollectionOutcome(account, kind, reason, document, details=details)
@@ -137,6 +140,7 @@ class DriveCollector:
             outcomes.append(asdict(outcome))
             return outcomes[-1]
 
+        from goco.models import card_users
         with self.store.pdf_operation():
             for item in files:
                 file_id, name = item['id'], str(item.get('name') or 'document.pdf')
@@ -148,6 +152,9 @@ class DriveCollector:
                     self._statement(client, item, version, state, stats)
                     continue
                 if statements_only:  # looking again for a statement the user just uploaded
+                    continue
+                if self.card_user is not None and not card_users.owns_folder(self.card_user, top_folder(item['folder_path'])):
+                    stats['other_folder'] = stats.get('other_folder', 0) + 1  # not this person's receipt folder
                     continue
                 if window is not None:
                     months = file_months(item, window, self.config.timezone)

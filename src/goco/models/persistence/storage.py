@@ -186,7 +186,11 @@ class DocumentStore:
         if details: details['metadata_review']=bool(conflict or candidate.service_unassigned or not metadata.get('verified') or candidate.document_type=='unknown')
         return CollectionOutcome(candidate.account_id,'review_required' if needs_review else 'saved',reason,ident,details=details)
 
-    def export_period_zip(self, period, months):
+    def export_period_zip(self, period, months, include=None, label=None):
+        """include(doc) limits the ZIP to one person's receipts; label names the person in the file name."""
+        return self._export_period_zip(period, months, include, label)
+
+    def _export_period_zip(self, period, months, include, label):
         """Write <root>/exports/Belege-<period>.zip from the monthly collection folders.
 
         The month folders already hold one copy per collected document of that collection
@@ -201,6 +205,9 @@ class DocumentStore:
         result = {'documents': 0, 'duplicates': 0, 'not_archived': not_archived, 'failed': 0, 'services': {},
                   'months': found}
         for folder, path, doc in entries:
+            if include is not None and not include(doc):
+                result['other_person'] = result.get('other_person', 0) + 1
+                continue
             if doc.document_id in seen_ids or doc.sha256 in seen_hashes:
                 result['duplicates'] += 1
                 continue
@@ -218,7 +225,7 @@ class DocumentStore:
             key = arcname.split('/')[0]
             result['services'][key] = result['services'].get(key, 0) + 1
         result['documents'] = len(chosen)
-        target = self.root / 'exports' / f'Belege-{period}.zip'
+        target = self.root / 'exports' / (f'Belege-{label}-{period}.zip' if label else f'Belege-{period}.zip')
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.parent / ('.' + uuid.uuid4().hex + '.tmp')
         note = ('Belege für ' + period + '\r\n\r\n'

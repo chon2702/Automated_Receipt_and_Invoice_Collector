@@ -104,6 +104,7 @@ def test_source_identity_ignores_private_files_and_normalizes_line_endings(tmp_p
     (tmp_path/'pyproject.toml').write_text('[project]'+chr(10)+'version = "0.2.0"'+chr(10))
     (tmp_path/'requirements-lock.txt').write_text('')
     (tmp_path/'config/manager.example.json').write_text('{}')
+    (tmp_path/'config/card_users.example.json').write_text('{}')
     source = tmp_path/'src/goco/example.py'
     source.write_bytes(b'print(1)'+bytes([13,10]))
     first = identity(tmp_path)
@@ -503,6 +504,7 @@ def git_repository(root):
     (root/'pyproject.toml').write_text('[project]'+chr(10)+'version = "0.2.0"'+chr(10))
     (root/'requirements-lock.txt').write_text('')
     (root/'config/manager.example.json').write_text('{}')
+    (root/'config/card_users.example.json').write_text('{}')
     (root/'src/goco/app.py').write_text('print(1)'+chr(10))
     (root/'src/goco/old.py').write_text('print(0)'+chr(10))
     (root/'.gitignore').write_text('secret_*.py'+chr(10)+'notes/'+chr(10))

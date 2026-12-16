@@ -28,7 +28,7 @@ MANIFEST_SCHEMA = 1
 # Written after the ZIPs, in this order: release.json last, so it only exists for a complete release.
 RELEASE_FILES = ('SHA256SUMS.txt', 'release.json')
 # Source inputs of the build identity.
-SOURCE_FILES = ('pyproject.toml', 'requirements-lock.txt', 'config/manager.example.json')
+SOURCE_FILES = ('pyproject.toml', 'requirements-lock.txt', 'config/manager.example.json', 'config/card_users.example.json')
 SOURCE_FOLDERS = ('src/goco', 'packaging')
 SOURCE_SUFFIXES = ('.py', '.json', '.txt', '.c', '.command')
 HEX64 = re.compile('[0-9a-f]{64}')

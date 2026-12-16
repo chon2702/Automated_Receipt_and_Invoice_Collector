@@ -431,3 +431,15 @@ def test_cli_reconciliation_follows_the_mapping(config_file, monkeypatch):
     read.clear()
     dispatch(config_file, BankCheck('2026-10', (str(statement),)))
     assert read == ['5384']
+
+
+def test_template_is_a_release_input():
+    # The template ships in the package (Konfiguration/card_users.example.json) and is part of
+    # the build identity, so a changed template changes the release candidate.
+    import sys
+    from pathlib import Path
+    packaging = str(Path(__file__).resolve().parents[1] / 'packaging')
+    if packaging not in sys.path:
+        sys.path.insert(0, packaging)
+    from release_common import is_source_input
+    assert is_source_input('config/card_users.example.json')

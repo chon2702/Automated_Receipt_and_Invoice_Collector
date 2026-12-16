@@ -442,6 +442,8 @@ def release_entries(cache, build, target):
                if not name.startswith('launcher/')}
     entries.update({'Rechnungsabruf/'+name: entry for name, entry in app_entries(site, build, target).items()})
     entries['Rechnungsabruf/Konfiguration/config.json'] = Entry(manager_config())
+    entries['Rechnungsabruf/Konfiguration/card_users.example.json'] = Entry(
+        canonical_text((ROOT/'config/card_users.example.json').read_bytes()))
     platform = 'windows' if target == 'windows' else 'macos'
     entries['Rechnungsabruf/ANLEITUNG.txt'] = Entry(canonical_text((ROOT/'packaging'/platform/'ANLEITUNG.txt').read_bytes()))
     if target == 'windows':

@@ -186,6 +186,18 @@ class ImportDialog(ModalScreen):
         self.dismiss(None)
 
 
+USER_PROBLEMS = {
+    'card_users_missing': 'Nutzer noch nicht eingerichtet. Bitte card_users.json neben config.json anlegen (Vorlage: card_users.example.json).',
+    'card_user_unconfigured': 'Nutzer noch nicht eingerichtet. Bitte in card_users.json die E-Mail-Adressen von VA und VL eintragen.',
+    'card_user_unknown': 'Das angemeldete Gmail-Konto ist in card_users.json keiner Person zugeordnet.',
+    'card_user_ambiguous': 'Das angemeldete Gmail-Konto passt zu mehreren Personen in card_users.json.',
+    'card_users_ambiguous': 'card_users.json ist nicht eindeutig: Adresse, Ordner oder Karte kommt doppelt vor.',
+    'card_users_invalid': 'card_users.json kann nicht gelesen werden. Bitte die Datei prüfen.',
+    'card_user_card_ambiguous': 'Im Kartenordner liegen Abrechnungen mehrerer Karten. Bitte card_last4 in card_users.json eintragen.',
+    'card_user_no_statements': 'Für die angemeldete Person wurde noch keine Kreditkartenabrechnung gefunden.',
+}
+
+
 class MissingStatement(ModalScreen):
     """Shown once per missing card period."""
 
@@ -373,7 +385,7 @@ class GocoApp(App):
     def __init__(self, config_path, period, overview_loader=None, workflows=None, show_settings=False):
         super().__init__()
         from goco.controller.tui_workflows import Workflows
-        self.workflows = workflows or (Workflows(config_path) if overview_loader is None else None)
+        self.workflows = workflows or (Workflows(config_path, require_card_users=True) if overview_loader is None else None)
         self.config_path, self.period, self.loader = config_path, period, overview_loader
         self.busy = False
         self.start_settings = show_settings
@@ -477,6 +489,7 @@ class GocoApp(App):
 
     def show(self, overview):
         self.overview = overview
+        self.sub_title = period_label(self.period) + (f' · Angemeldet als {overview.user}' if overview.user else '')
         self.screen_stack[0].query_one('#loading').display = False
         cards = self.screen_stack[0].query_one('#card', Select)
         cards.set_options([(label, card) for card, label in sorted(overview.cards.items())])
@@ -485,7 +498,11 @@ class GocoApp(App):
         self.fill_invoices()
         self.fill_review()
         notice = self.screen_stack[0].query_one('#notice', Static)
-        if overview.open_gaps:
+        if overview.user_problem:
+            notice.update(Text.assemble(('▲ Kreditkarte: ', 'bold yellow'), USER_PROBLEMS.get(
+                overview.user_problem, 'Die Kreditkarten-Zuordnung in card_users.json ist nicht eindeutig.')))
+            notice.remove_class('hidden')
+        elif overview.open_gaps:
             gap = overview.open_gaps[0]
             more = f' (+{len(overview.open_gaps) - 1} weitere)' if len(overview.open_gaps) > 1 else ''
             notice.update(Text.assemble(('▲ Kreditkartenabrechnung fehlt: ', 'bold yellow'),
@@ -649,7 +666,9 @@ class GocoApp(App):
             self.notify(f'Abruf beendet: {failures} Teilabrufe mit Fehlern.' if failures else 'Abruf des Suchzeitraums abgeschlossen.',
                         severity='warning' if failures else 'information')
         elif hasattr(result, 'exit_code') and result.exit_code:
-            self.notify('Vorgang nicht vollständig: Abrechnung oder Anmeldung prüfen.', severity='warning')
+            other = any(item.get('status') == 'statement_other_card' for item in (result.data or {}).get('provided', []))
+            self.notify('Diese Kreditkartenabrechnung gehört nicht zur Karte des angemeldeten Nutzers und wurde nicht übernommen.'
+                        if other else 'Vorgang nicht vollständig: Abrechnung oder Anmeldung prüfen.', severity='warning')
         elif isinstance(result, dict) and result.get('gmail_connected'):
             self.notify('Gmail verbunden · ' + ('Drive verbunden' if result['drive_connected'] else 'kein Drive-Ordner eingerichtet'), timeout=10)
         elif isinstance(result, dict) and result.get('failed'):
@@ -875,7 +894,7 @@ class GocoApp(App):
 
 def make_loader(config_path, period):
     from goco.controller.tui_workflows import Workflows
-    workflows = Workflows(config_path)
+    workflows = Workflows(config_path, require_card_users=True)
     return lambda manual, progress: workflows.overview(period, progress)
 
 

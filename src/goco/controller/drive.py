@@ -70,8 +70,9 @@ def file_months(item, window, timezone):
 
 
 class DriveCollector:
-    def __init__(self, config, store, mailbox_id, client=None):
+    def __init__(self, config, store, mailbox_id, client=None, card_user=None):
         self.config = config
+        self.card_user = card_user  # None: every card statement; else only this person's folder and card
         self.store = store
         self.mailbox = config.mailbox(mailbox_id)
         self.client = client
@@ -206,15 +207,23 @@ class DriveCollector:
 
     def _statement(self, client, item, version, state, stats):
         """Keep a validated card statement locally; an unchanged one is not downloaded again."""
+        from goco.models import card_users
         file_id, name = item['id'], str(item.get('name') or '')
+        folder = str(item.get('folder_path') or '').strip('/').split('/')[0]  # e.g. the card's folder name
+        if self.card_user is not None and not card_users.owns_folder(self.card_user, folder):
+            stats['statements_other_user'] = stats.get('statements_other_user', 0) + 1  # another person's statement: not downloaded, state untouched
+            return
         stats['statements'] += 1
         known = state.setdefault('statements', {}).get(file_id)
         same = known and known.get('version') == version
         local = self.statement_dir / known['file'] if same and known.get('status') == 'valid' else None
-        folder = str(item.get('folder_path') or '').strip('/').split('/')[0]  # e.g. the card's folder name
         if same and known.get('parser') == bank.PARSER_VERSION and (local is None or local.is_file()):
             known['folder'] = folder
-            self.statements.append({**known, 'file_id': file_id, 'name': name, 'downloaded': False})
+            found = {**known, 'file_id': file_id, 'name': name, 'downloaded': False}
+            if self.card_user is not None and found.get('status') == 'valid' \
+                    and not card_users.owns_card(self.card_user, found.get('card')):
+                found['status'] = 'statement_other_card'
+            self.statements.append(found)
             return
         downloaded = not (local is not None and local.is_file())
         try:  # a newer parser re-reads the kept copy instead of downloading again
@@ -231,6 +240,11 @@ class DriveCollector:
         except bank.StatementError as error:
             entry['status'] = str(error)
         else:
+            if self.card_user is not None and not card_users.owns_card(self.card_user, statement.card):
+                entry['status'] = 'statement_other_card'  # in the person's folder, but another card: not kept
+                state['statements'][file_id] = entry
+                self.statements.append({**entry, 'file_id': file_id, 'name': name, 'downloaded': downloaded})
+                return
             filename = bank.kept_name(statement)
             atomic_bytes(self.statement_dir / filename, content)
             entry.update(status='valid', file=filename, sha256=statement.sha256, card=statement.card,

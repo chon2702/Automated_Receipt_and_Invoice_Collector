@@ -85,6 +85,8 @@ class PeriodOverview:
     complete: bool
     search_months: list = field(default_factory=list)
     collection_complete: bool = False
+    user: str = ''           # person identified by the Gmail address, if card_users.json exists
+    user_problem: str = ''   # why nobody's card is shown
 
     @property
     def open_gaps(self):
@@ -120,7 +122,7 @@ def card_label(card, labels):
 
 
 def build_overview(config, store, period, months, read_text, manual=None, progress=lambda done, total: None,
-                   collection_complete=False):
+                   collection_complete=False, card_user=None):
     """Payments of the period with invoice status; read_text(path) returns a PDF's text or ''."""
     from goco.controller.collect_period import card_labels
     from goco.controller.drive import STATEMENT_FOLDER
@@ -131,11 +133,16 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
     services = service_labels()
     labels = card_labels(config)
     kept = bank.kept_statements(store.root / STATEMENT_FOLDER)
-    expected = bank.expected_cards(kept, start, end)
+    own_card = None if card_user is None else (card_user.card or '')
+    mine = lambda card: own_card is None or (bool(own_card) and card == own_card)
+    # Coverage only for the person's card; invoices are assigned over every kept card so that an
+    # invoice matched to the other person's payment is never assigned to this person's as well.
+    expected = bank.expected_cards([item for item in kept if mine(item.card)], start, end)
     search = [*_shift(months[0], -1), *months, *_shift(months[-1], 1)]
     match_start, match_end = bank.month_range(search)
-    statements, _ = bank.combine([bank.parse_statement(item.path.read_bytes()) for item in kept
-                                  if item.start <= match_end and match_start <= item.end])
+    every, _ = bank.combine([bank.parse_statement(item.path.read_bytes()) for item in kept
+                             if item.start <= match_end and match_start <= item.end])
+    statements = [s for s in every if mine(s.card)]
     gaps = []
     for card, (first, last) in sorted(expected.items()):
         own = [s for s in statements if s.card == card]
@@ -166,7 +173,7 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
             invoice.months.append(folder.name)
 
     payments = []
-    for statement in statements:
+    for statement in every:
         occurrences = Counter()
         for row in statement.transactions:
             if not match_start <= row.booking_date <= match_end:
@@ -226,6 +233,7 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
         invoice.evidence = total_evidence(read_text(invoice.path) or '')
         progress(done, len(pool))
     assign_payments(payments, list(invoices.values()), manual, collection_complete)
+    payments = [p for p in payments if mine(p.card)]  # the other person's rows are never shown or counted
     cards = {s.card: card_label(s.card, labels) for s in statements}
     return PeriodOverview(period, months, start, end, sorted((p for p in payments if start <= p.booking_date <= end), key=lambda p: (p.booking_date, p.merchant, p.key)),
                           sorted(invoices.values(), key=lambda i: (i.provider, i.filename)), gaps, cards, bool(statements) and not gaps, search, bool(collection_complete))

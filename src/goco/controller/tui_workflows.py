@@ -17,8 +17,13 @@ from goco.models.persistence.storage import DocumentStore, atomic_json
 
 
 class Workflows:
-    def __init__(self, config_path):
+    def __init__(self, config_path, signed_in_email=None, require_card_users=False):
         self.config_path = Path(config_path)
+        # The Textual app requires card_users.json: without a mapping no person's payments are shown.
+        self.require_card_users = require_card_users
+        # Tests and acceptance harnesses may pass the signed-in address; the app uses the
+        # Gmail address of the profile, which every Gmail connection verifies against Google.
+        self.signed_in_email = signed_in_email
         self.cache = {}
         self.refresh()
 
@@ -27,7 +32,12 @@ class Workflows:
         self.store = DocumentStore(self.config.storage_root, Index(self.config.state_dir / 'index.sqlite3'),
                                    self.config.max_bytes)
         self.assignments = AssignmentStore(self.config.state_dir)
-        self.context = Context(self.config, self.store, self.store.index)
+        from goco.models import card_users
+        self.card_user = card_users.resolve(self.config_path, self.config,
+                                            None if self.signed_in_email is None else [self.signed_in_email],
+                                            self.require_card_users)
+        self.user_problem = self.card_user.problem if self.card_user is not None else ''
+        self.context = Context(self.config, self.store, self.store.index, self.card_user)
 
     def scope(self, period):
         months = period_months(period, self.config.timezone)
@@ -63,8 +73,12 @@ class Workflows:
                 self.cache[key] = extract_pdf_text(path.read_bytes())
             return self.cache[key]
         complete_vendors = {a['vendor_id'] for a in self.config.accounts if a['collection'] == 'gmail'} if complete else set()
-        return build_overview(self.config, self.store, period, period_months(period, self.config.timezone),
-                              text, self.assignments.load(), progress, complete_vendors)
+        overview = build_overview(self.config, self.store, period, period_months(period, self.config.timezone),
+                                  text, self.assignments.load(), progress, complete_vendors, self.card_user)
+        if self.card_user is not None:
+            overview.user = self.card_user.name
+            overview.user_problem = self.user_problem or ('' if self.card_user.card else 'card_user_no_statements')
+        return overview
 
     def collect(self, period, progress=lambda message: None):
         from goco.controller.guided import connect_drive
@@ -89,6 +103,7 @@ class Workflows:
             for target, covered in targets:
                 progress(f'Abruf {target}: Gmail und Drive …')
                 summary = PeriodCollector(self.config, self.store, drive_clients=clients, drive_errors=errors,
+                    card_user=self.card_user,
                     progress=lambda box, count: progress(f'Gmail: {count} Nachrichten geprüft'),
                     drive_progress=lambda stats: progress('Drive: Dateien werden geprüft …')).collect(target)
                 source_ok = any(s.status == 'completed' for s in summary.sources.values())
@@ -137,7 +152,8 @@ class Workflows:
             raise ValueError('document_missing')
         if invoice and (invoice.conflict or invoice.document_type not in ('invoice', 'receipt')):
             raise ValueError('document_not_eligible')
-        # Check current automatic claims across the search window; the JSON file also
+        # Check current automatic claims across the search window and across both people's
+        # cards (the overview assigns over all kept statements); the JSON file also
         # reserves manual claims made in any other period.
         if document_id:
             overview = self.overview(f'{payment.booking_date:%Y-%m}')
@@ -158,7 +174,8 @@ class Workflows:
         return result.document_id
 
     def reconcile(self, period, path=None, drive=False):
-        return ReconcilePeriod(period, (path,) if path else (), drive).execute(self.context)
+        self.refresh()
+        return ReconcilePeriod(period, (path,) if path else (), drive, self.card_user).execute(self.context)
 
     def export(self, period):
         return ExportPeriod(period).execute(self.context).data

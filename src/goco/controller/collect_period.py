@@ -155,8 +155,9 @@ class PeriodCollector:
     """Run the configured sources for one period concurrently."""
 
     def __init__(self, config, store, gmail_clients=None, mailbox_errors=None, drive_clients=None,
-                 drive_errors=None, progress=None, drive_progress=None, now=None):
+                 drive_errors=None, progress=None, drive_progress=None, now=None, card_user=None):
         self.config = config
+        self.card_user = card_user
         self.store = store
         self.gmail_clients = gmail_clients or {}
         self.mailbox_errors = mailbox_errors or {}
@@ -201,7 +202,8 @@ class PeriodCollector:
         if drive.status == 'not_configured':
             return None
         entries = drive.statements
-        result = reconcile_period(self.config, self.store, period, months, statement_discovery(entries))
+        result = reconcile_period(self.config, self.store, period, months, statement_discovery(entries),
+                                  self.card_user)
         if result['status'] == 'no_coverage' and drive.status == 'failed' and not entries:
             result['status'] = 'unavailable'
         return result
@@ -260,7 +262,7 @@ class PeriodCollector:
                 continue
             try:
                 collector = DriveCollector(self.config, self.store, mailbox['id'],
-                                           client=self.drive_clients.get(mailbox['id']))
+                                           client=self.drive_clients.get(mailbox['id']), card_user=self.card_user)
                 summary, mailbox_stats = collector.collect(window, on_progress=self.drive_progress)
             except Exception as error:
                 # Drive errors carry stable codes; anything else is reported by its class only.
@@ -302,6 +304,20 @@ def statement_discovery(entries):
             'download_failed': sorted(e['name'] for e in entries if e['status'] == 'download_failed')}
 
 
+def folder_cards(config):
+    """Cards of the valid statements per Drive folder name, from the kept Drive state."""
+    found = {}
+    for path in (config.state_dir / 'drive').glob('*.json'):
+        try:
+            state = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        for entry in (state.get('statements') or {}).values():
+            if entry.get('status') == 'valid' and entry.get('card'):
+                found.setdefault(entry.get('folder') or '', set()).add(entry['card'])
+    return found
+
+
 def card_labels(config):
     """Drive folder name per card (e.g. the folder a card's statements are filed in), if unique."""
     labels = {}
@@ -316,7 +332,7 @@ def card_labels(config):
     return {card: names.pop() for card, names in labels.items() if len(names) == 1}
 
 
-def reconcile_period(config, store, period, months, discovery=None):
+def reconcile_period(config, store, period, months, discovery=None, card_user=None):
     """Card comparison from the kept statements and the collected receipts; no Gmail or Drive call.
 
     Coverage is checked per card that is expected in the period. While any of it is missing,
@@ -326,10 +342,15 @@ def reconcile_period(config, store, period, months, discovery=None):
     from goco.models import bank
     start, end = bank.month_range(months)
     kept = bank.kept_statements(store.root / STATEMENT_FOLDER)
+    if card_user is not None:  # only the identified person's card counts
+        kept = [item for item in kept if item.card is not None and item.card == card_user.card]
     expected = bank.expected_cards(kept, start, end)
     result = {'period': period, 'months': months, 'start': start, 'end': end, 'errors': [],
               'found': None, 'valid': None, 'downloaded': 0, 'unsupported': [], 'download_failed': [],
               **(discovery or {}), 'labels': card_labels(config)}
+    if card_user is not None and not card_user.card:  # mapping configured, but nobody (or no card) identified
+        result.update(status='failed', reason=card_user.problem or 'card_user_no_statements', complete=False, gaps=[])
+        return result
     relevant = [item for item in kept if item.start <= end and start <= item.end]
     if not relevant:
         result.update(status='no_coverage', complete=False,

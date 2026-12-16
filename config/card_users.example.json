@@ -1,0 +1,12 @@
+{
+  "VA": {
+    "email": "VA_EMAIL_PLACEHOLDER",
+    "statement_folder": "Kreditkarte LBBW VA",
+    "card_last4": "8292"
+  },
+  "VL": {
+    "email": "VL_EMAIL_PLACEHOLDER",
+    "statement_folder": "Kreditkarte LBBW VL -5384",
+    "card_last4": "5384"
+  }
+}

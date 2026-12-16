@@ -14,7 +14,8 @@ def dispatch(config_path, command: Command) -> CommandResult:
         config = load_config(config_path)
         index = Index(config.state_dir / 'index.sqlite3')
         store = DocumentStore(config.storage_root, index, config.max_bytes)
-        return command.execute(Context(config, store, index))
+        from goco.models.card_users import resolve
+        return command.execute(Context(config, store, index, resolve(config_path, config)))
     except ValueError as error:
         return CommandResult(exit_code=2, error=str(error))
     except AuthRequired as error:

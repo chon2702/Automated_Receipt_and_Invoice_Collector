@@ -238,13 +238,15 @@ def expected_cards(kept, start, end):
     return windows
 
 
-def keep_statement(folder, content, write, inspect=None):
+def keep_statement(folder, content, write, inspect=None, owner=None):
     """Validate and keep one statement; returns (statement, 'added'|'duplicate').
 
     The same statement from another source (same bytes, or same card, period and rows) is a
     duplicate. A different statement for days of that card already covered is refused.
     """
     statement = parse_statement(content, inspect)
+    if owner is not None and not owner(statement.card):
+        raise StatementError('statement_other_card')
     for item in kept_statements(folder):
         if item.card != statement.card or item.end < statement.start or statement.end < item.start:
             continue

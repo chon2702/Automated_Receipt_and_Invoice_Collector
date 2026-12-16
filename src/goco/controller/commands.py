@@ -21,6 +21,7 @@ class Context:
     config: AppConfig
     store: DocumentStore
     index: Index
+    card_user: object = None  # person from card_users.json; None: no mapping configured
 
     def expectation(self, expectation_id):
         if not expectation_id:
@@ -263,7 +264,7 @@ class CollectPeriod:
         with WriterLock(config.state_dir):
             drive_clients, drive_errors = connect_drive(config, interactive=False)
             summary = PeriodCollector(config, context.store, drive_clients=drive_clients,
-                                      drive_errors=drive_errors).collect(self.period)
+                                      drive_errors=drive_errors, card_user=context.card_user).collect(self.period)
             if self.zip:
                 summary.export = context.store.export_period_zip(self.period, summary.months)
         return CommandResult(summary, int(summary.failed))
@@ -316,7 +317,8 @@ class DriveCollect:
 
         mailbox = _drive_mailbox(context.config, self.mailbox_id)
         with WriterLock(context.config.state_dir):
-            summary, stats = DriveCollector(context.config, context.store, mailbox['id']).collect()
+            summary, stats = DriveCollector(context.config, context.store, mailbox['id'],
+                                            card_user=context.card_user).collect()
         failed = any(item['outcome'] in ('failed', 'auth_required') for item in summary.outcomes)
         return CommandResult({'summary': summary, 'stats': stats}, int(failed))
 
@@ -364,6 +366,7 @@ class ReconcilePeriod:
     period: str
     paths: tuple = ()
     rescan_drive: bool = False
+    card_user: object = None  # the identified person; None: every card
 
     def execute(self, context):
         from goco.controller.collect_period import period_months, reconcile_period, statement_discovery
@@ -373,6 +376,7 @@ class ReconcilePeriod:
 
         config = context.config
         months = period_months(self.period, config.timezone)
+        card_user = self.card_user if self.card_user is not None else context.card_user
         provided, discovery = [], None
         with WriterLock(config.state_dir):
             if self.rescan_drive:
@@ -383,7 +387,8 @@ class ReconcilePeriod:
                     if mailbox['id'] in errors:
                         provided.append({'file': None, 'status': 'drive_unavailable'})
                         continue
-                    collector = DriveCollector(config, context.store, mailbox['id'], client=clients.get(mailbox['id']))
+                    collector = DriveCollector(config, context.store, mailbox['id'], client=clients.get(mailbox['id']),
+                                               card_user=card_user)
                     try:
                         collector.collect(statements_only=True)
                     except Exception:
@@ -393,15 +398,19 @@ class ReconcilePeriod:
             for path in self.paths:
                 item = {'file': Path(path).name}
                 try:
+                    owner = None
+                    if card_user is not None:
+                        from goco.models.card_users import owns_card
+                        owner = lambda card: owns_card(card_user, card)
                     statement, item['status'] = bank.keep_statement(
-                        context.store.root / STATEMENT_FOLDER, Path(path).read_bytes(), atomic_bytes)
+                        context.store.root / STATEMENT_FOLDER, Path(path).read_bytes(), atomic_bytes, owner=owner)
                     item.update(card=statement.card, start=statement.start, end=statement.end)
                 except OSError:
                     item['status'] = 'unreadable'
                 except bank.StatementError as error:
                     item['status'] = str(error)
                 provided.append(item)
-            result = reconcile_period(config, context.store, self.period, months, discovery)
+            result = reconcile_period(config, context.store, self.period, months, discovery, card_user)
         result['provided'] = provided
         rejected = any(item['status'] not in ('added', 'duplicate') for item in provided)
         return CommandResult(result, int(rejected))

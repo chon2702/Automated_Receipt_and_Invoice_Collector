@@ -197,6 +197,15 @@ BANK_REASONS = {
     'overlapping_statements': 'Abrechnungen derselben Karte überschneiden sich zeitlich, haben aber '
                               'unterschiedlichen Inhalt.',
     'no_coverage': 'Keine Abrechnung deckt den gewählten Zeitraum ab.',
+    'statement_other_card': 'Abrechnung einer anderen Karte als der des angemeldeten Nutzers – nicht übernommen.',
+    'card_user_unconfigured': 'card_users.json enthält noch Platzhalter – kein Kartenabgleich, damit VA und VL '
+                              'nicht vermischt werden.',
+    'card_user_unknown': 'Die Gmail-Adresse des Profils ist in card_users.json keiner Person zugeordnet – kein Kartenabgleich.',
+    'card_user_ambiguous': 'Die Gmail-Adresse des Profils passt zu mehreren Personen in card_users.json – kein Kartenabgleich.',
+    'card_users_ambiguous': 'card_users.json ist nicht eindeutig – kein Kartenabgleich.',
+    'card_users_invalid': 'card_users.json kann nicht gelesen werden – kein Kartenabgleich.',
+    'card_user_card_ambiguous': 'Im Kartenordner liegen Abrechnungen mehrerer Karten – card_last4 in card_users.json eintragen.',
+    'card_user_no_statements': 'Für die angemeldete Person liegt noch keine Kreditkartenabrechnung vor.',
     'duplicate': 'bereits vorhanden – nicht doppelt gespeichert.',
     'drive_unavailable': 'Google Drive war nicht erreichbar.',
 }

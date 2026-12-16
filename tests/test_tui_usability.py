@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, Input, Select, Static, TabbedContent
 
 from goco.controller.tui_workflows import Workflows
 from goco.models.accounts.config import load_config
@@ -79,6 +79,12 @@ def test_month_year_and_whole_year_controls(config_file, size):
             await pilot.pause(0.05)
             assert app.period == '2026'
             assert app.query_one('#export-period', Select).value == '2026'
+            app.query_one('#tabs', TabbedContent).active = 'settings'
+            await pilot.pause(0.1)
+            app.query_one('#pick-storage', Button).scroll_visible(animate=False)
+            await pilot.pause(0.1)
+            assert app.screen.scroll_y == 0  # settings scroll locally; period/actions stay visible
+            assert app.query_one('#collect', Button).region.y >= 0
     asyncio.run(scenario())
 
 

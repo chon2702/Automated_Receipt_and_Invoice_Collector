@@ -321,7 +321,9 @@ class PaymentDetail(ModalScreen):
 class GocoApp(App):
     TITLE = 'GOCO Belege'
     CSS = """
-    Screen { background: $background; }
+    Screen { background: $background; overflow: hidden; }
+    TabbedContent, ContentSwitcher, TabPane { height: 1fr; min-height: 0; }
+    #settings-body { height: 1fr; }
     .title { text-style: bold; color: $primary; margin-bottom: 1; }
     .section { text-style: bold; margin-top: 1; }
     .muted { color: $foreground 80%; }

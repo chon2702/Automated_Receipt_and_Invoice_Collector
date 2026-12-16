@@ -1,5 +1,12 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## October 2026 end-to-end acceptance — 16 December 2026, passed
+
+- `reconcile-period 2026-10 --statement <local PDF>`: the second card's October statement validated (balances checked) and kept locally; no Gmail or receipt collection (runs and archive unchanged, 705 documents); a repeated import reported "bereits vorhanden" and kept no second copy.
+- `collect-period 2026-10 --zip` (33 s, exit 0): Gmail completed (no October receipts); Drive completed with 0 downloads (46 archived, 5 review, 22 statements unchanged); no new originals.
+- Reconciliation over three statements of two cards (two from Drive, one local): 11 paid providers with receipts, 0 paid without receipt, 2 "Zahlung nicht prüfbar", 18 unknown, 0 ambiguous. Still marked incomplete: the second card is not covered on 31.10.2026 (its next statement is not available yet).
+- ZIP: 47 originals in 13 provider folders, byte-identical with the archive, no duplicates, no card statements.
+
 ## Missing card statement recovery — 16 December 2026, accepted
 
 - After the comparison, coverage is checked per expected card. `bank.expected_cards`: a card is expected from its first kept statement until 184 days (`ACTIVE_DAYS`) after its latest one. **This is an assumption, not proof that a card was cancelled or is still in use**: a card used less often, or a statement filed late, can fall outside it; a cancelled card is still asked for up to 184 days.

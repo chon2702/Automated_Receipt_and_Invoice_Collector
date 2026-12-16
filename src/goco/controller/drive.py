@@ -109,7 +109,7 @@ class DriveCollector:
             pass
         return {'schema_version': 1, 'folder_id': folder_id, 'files': {}}
 
-    def collect(self, window=None, on_progress=None):
+    def collect(self, window=None, on_progress=None, statements_only=False):
         """Collect PDFs of the folder; with window=(start_epoch, end_epoch) only files whose
         Drive upload or change time falls into it. Files without a Drive time are processed
         and counted as period_unknown instead of being dropped."""
@@ -145,6 +145,8 @@ class DriveCollector:
                 details = {'filename': name, 'drive_folder_path': item['folder_path'], 'drive_file_id': file_id}
                 if STATEMENT_NAME.match(name):  # statements are never receipts; their period is in the content
                     self._statement(client, item, version, state, stats)
+                    continue
+                if statements_only:  # looking again for a statement the user just uploaded
                     continue
                 if window is not None:
                     months = file_months(item, window, self.config.timezone)
@@ -192,7 +194,6 @@ class DriveCollector:
                                                'document_id': result.get('document_id')}
         state['checked_at'] = utcnow()
         atomic_json(self.state_path, state)
-        self._forget_statements(state)
         summary = RunSummary(str(uuid.uuid4()), started, utcnow(), outcomes, [],
                              account_ids=sorted({o['account_id'] for o in outcomes if o['account_id']}))
         raw = asdict(summary)
@@ -210,7 +211,9 @@ class DriveCollector:
         known = state.setdefault('statements', {}).get(file_id)
         same = known and known.get('version') == version
         local = self.statement_dir / known['file'] if same and known.get('status') == 'valid' else None
+        folder = str(item.get('folder_path') or '').strip('/').split('/')[0]  # e.g. the card's folder name
         if same and known.get('parser') == bank.PARSER_VERSION and (local is None or local.is_file()):
+            known['folder'] = folder
             self.statements.append({**known, 'file_id': file_id, 'name': name, 'downloaded': False})
             return
         downloaded = not (local is not None and local.is_file())
@@ -222,27 +225,21 @@ class DriveCollector:
                                     'downloaded': False})
             return  # not remembered: retried next time
         stats['statements_downloaded'] += downloaded
-        entry = {'version': version, 'parser': bank.PARSER_VERSION}
+        entry = {'version': version, 'parser': bank.PARSER_VERSION, 'folder': folder}
         try:
             statement = bank.parse_statement(content)
         except bank.StatementError as error:
             entry['status'] = str(error)
         else:
-            filename = (f"Karte-{statement.card or 'unbekannt'}_{statement.start:%Y-%m-%d}_"
-                        f"{statement.end:%Y-%m-%d}_{statement.sha256[:8]}.pdf")
+            filename = bank.kept_name(statement)
             atomic_bytes(self.statement_dir / filename, content)
             entry.update(status='valid', file=filename, sha256=statement.sha256, card=statement.card,
                          start=statement.start.isoformat(), end=statement.end.isoformat())
+        old = (known or {}).get('file')
         state['statements'][file_id] = entry
+        if old and old != entry.get('file') and all(e.get('file') != old for e in state['statements'].values()):
+            (self.statement_dir / old).unlink(missing_ok=True)  # replaced Drive version or renamed by a newer parser
         self.statements.append({**entry, 'file_id': file_id, 'name': name, 'downloaded': downloaded})
-
-    def _forget_statements(self, state):
-        """Remove kept copies that no current statement refers to (e.g. renamed by a newer parser)."""
-        used = {e.get('file') for e in state.get('statements', {}).values()}
-        if self.statement_dir.is_dir():
-            for path in self.statement_dir.glob('*.pdf'):
-                if path.name not in used:
-                    path.unlink(missing_ok=True)
 
     def _process(self, name, file_id, content, accounts, by_id, source, details, record):
         part = {'filename': name, 'mimeType': 'application/pdf', 'partId': file_id, 'body': {'size': len(content)}}

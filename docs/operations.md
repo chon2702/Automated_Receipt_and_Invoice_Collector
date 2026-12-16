@@ -122,6 +122,22 @@ valid statement gets its uncovered days reported. Missing coverage, unreadable s
 comparison are shown separately and never change the collection result or exit code. Newer statements
 print the card number, older ones only the card account number; both end in the same four digits.
 
+### Missing card statements
+
+After the comparison, each card that is expected in the period must be covered on every day. A
+card is expected from its first kept statement until 184 days after its latest one, so cards that
+stopped long ago, or did not exist yet, are never asked for. Missing days are shown per card
+("Kreditkartenabrechnung fehlt", last four digits and the Drive folder name if known) with three
+ways forward: put the PDF in the Drive folder (found by the next collection, or at once with
+`goco reconcile-period <period> --drive`), give a local file with
+`goco reconcile-period <period> --statement <PDF>`, or skip. `reconcile-period` never collects
+receipts; it validates local statements with the same parser and keeps them next to the Drive ones
+(`kartenabrechnungen/`, named by card and period). A statement already kept from either source is a
+duplicate; another statement for days already covered is refused. While coverage is missing,
+receipts without a detected payment are listed as "Zahlung nicht prüfbar", never as unpaid. The
+interactive start asks after the result; unattended runs only print the warning and keep their exit
+code.
+
 ### Summary counting and ZIP export
 
 Each file or message counts once: a mailbox-level Gmail failure is one error, listed with the number of

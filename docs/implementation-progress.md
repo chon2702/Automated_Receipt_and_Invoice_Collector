@@ -1,5 +1,13 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## Missing card statement recovery — 16 December 2026, accepted
+
+- After the comparison, coverage is checked per expected card. `bank.expected_cards`: a card is expected from its first kept statement until 184 days (`ACTIVE_DAYS`) after its latest one. **This is an assumption, not proof that a card was cancelled or is still in use**: a card used less often, or a statement filed late, can fall outside it; a cancelled card is still asked for up to 184 days.
+- Missing days are reported as an actionable warning ("Kreditkartenabrechnung fehlt", last four digits, Drive folder name when known) with three options: Drive folder, local PDF, skip. While coverage is missing, receipts without a detected payment are listed as "Zahlung nicht prüfbar", never as unpaid.
+- `goco reconcile-period <period> [--statement PDF] [--drive]` (`ReconcilePeriod`): no receipt collection; local PDFs are validated by the parser and kept next to Drive statements (`kartenabrechnungen/Karte-<last4>_<start>_<end>_<hash>.pdf`); duplicates across sources (same bytes or same rows) are skipped, a different statement for covered days is refused; `--drive` scans only `Kreditkartenabrechnung*` files. The interactive start asks after a collection; unattended runs only warn and keep their exit code.
+- Kept statements no longer get deleted when Drive does not know them (local ones stay); only a copy replaced by a newer Drive version or parser is removed.
+- Tests: `tests/test_missing_statements.py` (9). Full suite 824 passed, 1 unchanged skip.
+
 ## Automatic statement discovery in collect-period — 15 December 2026, accepted
 
 - `DriveCollector._statement`: `Kreditkartenabrechnung*` files are only candidates; the statement parser decides. Valid ones are kept under `kartenabrechnungen/`, cached by Drive version and parser version (a newer parser re-reads the kept copy, no download); they never enter receipts, month folders or ZIPs.

@@ -7,6 +7,7 @@ stored once. A failing source is reported and does not stop the other one.
 """
 from dataclasses import dataclass, field
 from datetime import datetime
+import json
 import re
 import threading
 from zoneinfo import ZoneInfo
@@ -197,36 +198,14 @@ class PeriodCollector:
 
     def _bank(self, drive, period, months):
         """Compare card payments with the receipts of the period; never fails the collection."""
-        from datetime import date
-        from goco.controller.drive import STATEMENT_FOLDER
-        from goco.models import bank
         if drive.status == 'not_configured':
             return None
-        start, end = bank.month_range(months)
         entries = drive.statements
-        result = {'period': period, 'months': months, 'start': start, 'end': end, 'errors': [],
-                  'found': len(entries), 'valid': sum(e['status'] == 'valid' for e in entries),
-                  'downloaded': sum(e['downloaded'] for e in entries),
-                  'unsupported': sorted((e['name'], e['status']) for e in entries
-                                        if e['status'] not in ('valid', 'download_failed')),
-                  'download_failed': sorted(e['name'] for e in entries if e['status'] == 'download_failed')}
-        relevant = [e for e in entries if e['status'] == 'valid'
-                    and date.fromisoformat(e['start']) <= end and start <= date.fromisoformat(e['end'])]
-        if not relevant:
-            result['status'] = 'unavailable' if drive.status == 'failed' and not entries else 'no_coverage'
-            return result
-        try:
-            statements = [bank.parse_statement((self.store.root / STATEMENT_FOLDER / e['file']).read_bytes())
-                          for e in relevant]
-            known_cards = {e.get('card') for e in entries if e['status'] == 'valid'}
-            result.update(bank.reconcile(statements, self.store.period_receipts(months),
-                                         bank.provider_names(self.config.accounts), start, end, known_cards))
-            result['status'] = 'completed'
-        except bank.StatementError as error:
-            result.update(status='failed', reason=str(error))
-        except Exception as error:  # the receipts stay collected whatever happens here
-            result.update(status='failed', reason='reconciliation_failed', error_type=type(error).__name__)
+        result = reconcile_period(self.config, self.store, period, months, statement_discovery(entries))
+        if result['status'] == 'no_coverage' and drive.status == 'failed' and not entries:
+            result['status'] = 'unavailable'
         return result
+
 
     def _guard(self, result, work, *args):
         try:
@@ -312,3 +291,60 @@ class PeriodCollector:
             for account_id, document_id in self.store.export_month(month, ids):
                 result.outcomes.append(dict(account_id=account_id, outcome='failed', reason='monthly_output_failed',
                                             document_id=document_id, review_id=None, details={'source': DRIVE}))
+
+
+def statement_discovery(entries):
+    """What the Drive scan found among Kreditkartenabrechnung files."""
+    return {'found': len(entries), 'valid': sum(e['status'] == 'valid' for e in entries),
+            'downloaded': sum(e['downloaded'] for e in entries),
+            'unsupported': sorted((e['name'], e['status']) for e in entries
+                                  if e['status'] not in ('valid', 'download_failed')),
+            'download_failed': sorted(e['name'] for e in entries if e['status'] == 'download_failed')}
+
+
+def card_labels(config):
+    """Drive folder name per card (e.g. the folder a card's statements are filed in), if unique."""
+    labels = {}
+    for path in (config.state_dir / 'drive').glob('*.json'):
+        try:
+            state = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        for entry in (state.get('statements') or {}).values():
+            if entry.get('card') and entry.get('folder'):
+                labels.setdefault(entry['card'], set()).add(entry['folder'])
+    return {card: names.pop() for card, names in labels.items() if len(names) == 1}
+
+
+def reconcile_period(config, store, period, months, discovery=None):
+    """Card comparison from the kept statements and the collected receipts; no Gmail or Drive call.
+
+    Coverage is checked per card that is expected in the period. While any of it is missing,
+    receipts without a detected payment are listed as unchecked, never as unpaid.
+    """
+    from goco.controller.drive import STATEMENT_FOLDER
+    from goco.models import bank
+    start, end = bank.month_range(months)
+    kept = bank.kept_statements(store.root / STATEMENT_FOLDER)
+    expected = bank.expected_cards(kept, start, end)
+    result = {'period': period, 'months': months, 'start': start, 'end': end, 'errors': [],
+              'found': None, 'valid': None, 'downloaded': 0, 'unsupported': [], 'download_failed': [],
+              **(discovery or {}), 'labels': card_labels(config)}
+    relevant = [item for item in kept if item.start <= end and start <= item.end]
+    if not relevant:
+        result.update(status='no_coverage', complete=False,
+                      gaps=[(card, first, last) for card, (first, last) in sorted(expected.items())])
+        return result
+    try:
+        statements = [bank.parse_statement(item.path.read_bytes()) for item in relevant]
+        result.update(bank.reconcile(statements, store.period_receipts(months),
+                                     bank.provider_names(config.accounts), start, end, expected))
+        result['status'] = 'completed'
+    except bank.StatementError as error:
+        result.update(status='failed', reason=str(error))
+    except Exception as error:  # the receipts stay collected whatever happens here
+        result.update(status='failed', reason='reconciliation_failed', error_type=type(error).__name__)
+    if result.get('gaps'):
+        result['receipts_unchecked'] = result.get('receipts_without_payment', [])
+        result['receipts_without_payment'] = []
+    return result

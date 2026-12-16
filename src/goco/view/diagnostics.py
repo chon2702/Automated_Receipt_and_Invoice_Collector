@@ -112,16 +112,49 @@ def period_summary_lines(summary, reason_text=lambda reason: reason):
     return lines
 
 
+def card_name(card, labels):
+    return f"…{card}" + (f" ({labels[card]})" if card in labels else '') if card else 'unbekannte Karte'
+
+
+def missing_statement_lines(result):
+    """Actionable request for statements of expected cards that are missing in the period."""
+    lines = []
+    for card, start, end in result.get('gaps') or ():
+        lines += ['', 'Kreditkartenabrechnung fehlt',
+                  f"  Karte: {card_name(card, result.get('labels') or {})}",
+                  f'  Fehlender Zeitraum: {_day(start)}–{_day(end)}']
+    if lines:
+        lines += ['Bitte stelle die entsprechende Kreditkartenabrechnung bereit:',
+                  '  – PDF im konfigurierten Drive-Ordner ablegen (wird beim nächsten Abruf automatisch gefunden),',
+                  f"  – oder eine lokale PDF-Datei angeben: goco reconcile-period {result['period']} --statement <PDF>,",
+                  '  – oder überspringen: der Zahlungsabgleich bleibt dann unvollständig.']
+    return lines
+
+
+def provided_lines(result):
+    lines = []
+    for item in result.get('provided') or ():
+        if item['status'] == 'added':
+            lines.append(f"Abrechnung {item['file']}: übernommen ({card_name(item['card'], {})}, "
+                         f"{_day(item['start'])}–{_day(item['end'])})")
+        else:
+            prefix = f"Abrechnung {item['file']}: " if item['file'] else ''
+            lines.append(prefix + BANK_REASONS.get(item['status'], item['status']))
+    return lines
+
+
 def period_bank_lines(result):
     """Automatic card comparison after a collection; problems here never hide the receipts."""
-    lines = ['', f"Kreditkartenabrechnungen im Drive-Ordner: {result['found']} gefunden, {result['valid']} gültig"]
+    lines = ['']
+    if result.get('found') is not None:
+        lines.append(f"Kreditkartenabrechnungen im Drive-Ordner: {result['found']} gefunden, {result['valid']} gültig")
     for name, reason in result['unsupported']:
         lines.append(f'  nicht auswertbar: {name} – {BANK_REASONS.get(reason, reason)}')
     for name in result['download_failed']:
         lines.append(f'  nicht heruntergeladen: {name} – beim nächsten Lauf neuer Versuch')
     status = result['status']
     if status == 'completed':
-        return lines + bank_check_lines(result)
+        return lines + bank_check_lines(result) + missing_statement_lines(result)
     lines.append(f"Kartenabgleich {period_label(result['period'], result['months'])}: nicht durchgeführt")
     if status == 'no_coverage':
         lines.append('  Keine gültige Kreditkartenabrechnung deckt diesen Zeitraum ab.')
@@ -130,7 +163,7 @@ def period_bank_lines(result):
     else:
         lines.append('  ' + BANK_REASONS.get(result.get('reason'), 'Unerwarteter Fehler im Abgleich.'))
     lines.append('  Die Belege sind trotzdem gesammelt.')
-    return lines
+    return lines + missing_statement_lines(result)
 
 
 def zip_summary_lines(result):
@@ -164,6 +197,8 @@ BANK_REASONS = {
     'overlapping_statements': 'Abrechnungen derselben Karte überschneiden sich zeitlich, haben aber '
                               'unterschiedlichen Inhalt.',
     'no_coverage': 'Keine Abrechnung deckt den gewählten Zeitraum ab.',
+    'duplicate': 'bereits vorhanden – nicht doppelt gespeichert.',
+    'drive_unavailable': 'Google Drive war nicht erreichbar.',
 }
 
 
@@ -210,6 +245,8 @@ def bank_check_lines(result):
     block('Bezahlt, Beleg vorhanden', result['paid_with_receipts'])
     block('Bezahlt, kein Beleg im Zeitraum', result['paid_without_receipts'])
     block('Beleg vorhanden, keine Zahlung auf der Karte erkannt', result['receipts_without_payment'])
+    if result.get('receipts_unchecked'):
+        block('Beleg vorhanden, Zahlung nicht prüfbar (Abrechnung fehlt)', result['receipts_unchecked'])
     for title, items in (('Zahlungen ohne erkannten Dienst', result['unknown']),
                          ('Mehrdeutige Zahlungen', result['ambiguous'])):
         lines.append(f'{title} ({len(items)}):')

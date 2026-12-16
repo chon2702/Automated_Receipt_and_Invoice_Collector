@@ -601,4 +601,8 @@ Outcome counting normalized (one failure per mailbox and month with affected ser
 
 ## Automatic card statement discovery and comparison in collect-period — closed 15 December 2026
 
-`collect-period` finds `Kreditkartenabrechnung*` PDFs in the Drive folder, validates them with the statement parser, keeps them apart from receipts and compares provider-level payments after both sources; incomplete coverage is marked as such. Open acceptance step: October 2026 statement of the second card is missing in Drive. **Next: Windows standalone release.**
+`collect-period` finds `Kreditkartenabrechnung*` PDFs in the Drive folder, validates them with the statement parser, keeps them apart from receipts and compares provider-level payments after both sources; incomplete coverage is marked as such. Open acceptance step: October 2026 statement of the second card is missing in Drive (closed below).
+
+## Missing card statement recovery — closed 16 December 2026
+
+Per-card coverage with an explicit request for missing statements (Drive, local PDF via `reconcile-period --statement`, or skip); receipts are never called unpaid while coverage is missing. The 184-day active-card window is an assumption, not proof of card status. **Next: Windows standalone packaging.**

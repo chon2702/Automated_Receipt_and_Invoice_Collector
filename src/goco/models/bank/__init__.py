@@ -165,23 +165,96 @@ def month_range(months):
 def reconcile(statements, receipts, names, start, end, cards=()):
     """Combine statements, report coverage per card and compare providers with receipts.
 
-    cards names further known cards whose missing statements count as coverage gaps. Raises
-    StatementError for overlapping statements or when no statement touches the period.
+    cards names further known cards whose missing statements count as coverage gaps; a mapping
+    card -> (first day, last day) limits a card's gaps to the days it is expected to be in use.
+    Raises StatementError for overlapping statements or when no statement touches the period.
     """
     kept, duplicates = combine(statements)
     if not any(s.start <= end and start <= s.end for s in kept):
         raise StatementError('no_coverage')
+    windows = cards if isinstance(cards, dict) else {}
     cards = sorted({s.card or '' for s in kept} | {card for card in cards if card})
     result = {
         'statements': [{'card': s.card, 'start': s.start, 'end': s.end, 'transactions': len(s.transactions)}
                        for s in sorted(kept, key=lambda s: (s.card or '', s.start))],
         'duplicates': duplicates,
         'gaps': [(card or None, first, last) for card in cards
-                 for first, last in coverage_gaps(start, end, [s for s in kept if (s.card or '') == card])],
+                 for first, last in coverage_gaps(*windows.get(card, (start, end)),
+                                                  [s for s in kept if (s.card or '') == card])],
     }
     result['complete'] = not result['gaps']  # every known card covered on every day of the period
     result.update(compare(kept, receipts, names, start, end))
     return result
+
+
+# Kept statement copies: Karte-<last4>_<first day>_<last day>_<sha256 prefix>.pdf
+KEPT_NAME = re.compile(r'^Karte-(\d{4}|unbekannt)_(\d{4}-\d\d-\d\d)_(\d{4}-\d\d-\d\d)_([0-9a-f]{8})\.pdf$')
+# A card counts as in use until this many days after its latest statement; older cards are not asked for.
+ACTIVE_DAYS = 184
+
+
+@dataclass(frozen=True)
+class KeptStatement:
+    path: object
+    card: str | None
+    start: date
+    end: date
+    sha_prefix: str
+
+
+def kept_name(statement):
+    return (f"Karte-{statement.card or 'unbekannt'}_{statement.start:%Y-%m-%d}_"
+            f"{statement.end:%Y-%m-%d}_{statement.sha256[:8]}.pdf")
+
+
+def kept_statements(folder):
+    """Validated statements kept in folder, from Drive or provided locally (names carry the period)."""
+    found = []
+    for path in sorted(folder.glob('Karte-*.pdf')) if folder.is_dir() else ():
+        match = KEPT_NAME.match(path.name)
+        if match:
+            card, first, last, prefix = match.groups()
+            found.append(KeptStatement(path, None if card == 'unbekannt' else card, date.fromisoformat(first),
+                                       date.fromisoformat(last), prefix))
+    return found
+
+
+def expected_cards(kept, start, end):
+    """Cards that should have statements in [start, end], each with the days to cover.
+
+    A card is expected from its first statement until ACTIVE_DAYS after its latest one, so a
+    card that stopped long ago or started later is not asked for outside that time.
+    """
+    spans = {}
+    for item in kept:
+        if item.card:
+            first, last = spans.get(item.card, (item.start, item.end))
+            spans[item.card] = (min(first, item.start), max(last, item.end))
+    windows = {}
+    for card, (first, last) in spans.items():
+        window = (max(start, first), min(end, last + timedelta(days=ACTIVE_DAYS)))
+        if window[0] <= window[1]:
+            windows[card] = window
+    return windows
+
+
+def keep_statement(folder, content, write, inspect=None):
+    """Validate and keep one statement; returns (statement, 'added'|'duplicate').
+
+    The same statement from another source (same bytes, or same card, period and rows) is a
+    duplicate. A different statement for days of that card already covered is refused.
+    """
+    statement = parse_statement(content, inspect)
+    for item in kept_statements(folder):
+        if item.card != statement.card or item.end < statement.start or statement.end < item.start:
+            continue
+        if item.sha_prefix == statement.sha256[:8] or (item.start, item.end) == (statement.start, statement.end):
+            other = parse_statement(item.path.read_bytes(), inspect)
+            if other.sha256 == statement.sha256 or other.transactions == statement.transactions:
+                return statement, 'duplicate'
+        raise StatementError('overlapping_statements')
+    write(folder / kept_name(statement), content)
+    return statement, 'added'
 
 
 def coverage_gaps(start, end, statements):

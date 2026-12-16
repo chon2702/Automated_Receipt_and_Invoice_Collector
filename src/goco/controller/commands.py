@@ -352,3 +352,56 @@ class BankCheck:
             result['errors'].append({'file': None, 'reason': str(error)})
             return CommandResult(result, 1)
         return CommandResult(result)
+
+
+@dataclass(frozen=True)
+class ReconcilePeriod:
+    """Card comparison again for a period; receipts are not collected again.
+
+    Optional local statement PDFs are validated and kept like Drive statements; with
+    rescan_drive only the Drive folder's Kreditkartenabrechnung files are looked at again.
+    """
+    period: str
+    paths: tuple = ()
+    rescan_drive: bool = False
+
+    def execute(self, context):
+        from goco.controller.collect_period import period_months, reconcile_period, statement_discovery
+        from goco.controller.drive import STATEMENT_FOLDER, DriveCollector
+        from goco.models import bank
+        from goco.models.persistence.storage import atomic_bytes
+
+        config = context.config
+        months = period_months(self.period, config.timezone)
+        provided, discovery = [], None
+        with WriterLock(config.state_dir):
+            if self.rescan_drive:
+                from goco.controller.guided import connect_drive
+                clients, errors = connect_drive(config, interactive=False)
+                entries = []
+                for mailbox in (m for m in config.mailboxes if m.get('drive_folder_url')):
+                    if mailbox['id'] in errors:
+                        provided.append({'file': None, 'status': 'drive_unavailable'})
+                        continue
+                    collector = DriveCollector(config, context.store, mailbox['id'], client=clients.get(mailbox['id']))
+                    try:
+                        collector.collect(statements_only=True)
+                    except Exception:
+                        provided.append({'file': None, 'status': 'drive_unavailable'})
+                    entries.extend(collector.statements)
+                discovery = statement_discovery(entries)
+            for path in self.paths:
+                item = {'file': Path(path).name}
+                try:
+                    statement, item['status'] = bank.keep_statement(
+                        context.store.root / STATEMENT_FOLDER, Path(path).read_bytes(), atomic_bytes)
+                    item.update(card=statement.card, start=statement.start, end=statement.end)
+                except OSError:
+                    item['status'] = 'unreadable'
+                except bank.StatementError as error:
+                    item['status'] = str(error)
+                provided.append(item)
+            result = reconcile_period(config, context.store, self.period, months, discovery)
+        result['provided'] = provided
+        rejected = any(item['status'] not in ('added', 'duplicate') for item in provided)
+        return CommandResult(result, int(rejected))

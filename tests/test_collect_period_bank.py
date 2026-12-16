@@ -58,24 +58,24 @@ def test_months_without_statement_and_the_year_show_coverage(config_file):
     assert september.bank['status'] == 'no_coverage' and not september.failed
     year = collector(cfg, store, gmail_with(), drive_files(RECEIPT, STATEMENT)).collect('2026')
     assert year.bank['status'] == 'completed'
-    assert year.bank['gaps'] == [('4321', date(2026, 1, 1), date(2026, 9, 30)),
-                                 ('4321', date(2026, 11, 1), date(2026, 12, 31))]
+    # Not asked for before the card's first statement: the card may not have existed then.
+    assert year.bank['gaps'] == [('4321', date(2026, 11, 1), date(2026, 12, 31))]
 
 
 def test_reconciliation_problems_never_block_receipt_collection(config_file):
     cfg, store = setup(config_file)
-    other = pdf(statement_text(rows=ROWS[:3], period='15.10. - 14.11.2026').split('\n'))
-    overlapping = ('f-stmt2', 'Kreditkartenabrechnung_November 2026.pdf', other, '2026-11-20T08:00:00Z')
-    summary = collector(cfg, store, gmail_with(), drive_files(RECEIPT, STATEMENT, overlapping)).collect('2026-10')
-    assert summary.bank['status'] == 'failed' and summary.bank['reason'] == 'overlapping_statements'
-    assert summary.new_documents == 2 and not summary.failed
 
     class Offline(FakeDrive):
         def pdf_files(self, folder_id):
             raise RuntimeError('offline')
 
-    summary = collector(cfg, store, gmail_with(ident='m2'), Offline({FOLDER_ID: []}, {})).collect('2026-10')
+    summary = collector(cfg, store, gmail_with(), Offline({FOLDER_ID: []}, {})).collect('2026-10')
     assert summary.bank['status'] == 'unavailable' and summary.sources['gmail'].status == 'completed'
+    other = pdf(statement_text(rows=ROWS[:3], period='15.10. - 14.11.2026').split('\n'))
+    overlapping = ('f-stmt2', 'Kreditkartenabrechnung_November 2026.pdf', other, '2026-11-20T08:00:00Z')
+    summary = collector(cfg, store, gmail_with(ident='m2'), drive_files(RECEIPT, STATEMENT, overlapping)).collect('2026-10')
+    assert summary.bank['status'] == 'failed' and summary.bank['reason'] == 'overlapping_statements'
+    assert summary.new_documents == 1 and not summary.failed
 
 
 def test_cli_shows_collection_and_card_comparison(config_file, capsys, monkeypatch):

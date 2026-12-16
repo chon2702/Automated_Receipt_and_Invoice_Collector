@@ -460,6 +460,8 @@ def _collect_month(console, config_path, today, opener, info):
         if any(row['metadata_review'] for row in rows):
             console.write('Gespeicherte PDFs mit ausstehender Prüfung: Rechnungsdaten werden später ergänzt.')
     console.write()
+    if result.error is None:
+        _ask_missing_statements(console, config_path, month, result.data.bank)
     while True:
         choice = console.choose('Was möchten Sie tun?',
                                 ['Hauptmenü', 'Belegordner öffnen', 'ZIP-Datei erstellen', 'Beenden'])
@@ -479,6 +481,34 @@ def _collect_month(console, config_path, today, opener, info):
             return result.exit_code
         if not opener(output_dir):
             console.write(f'Belegordner: {output_dir}')
+
+
+def _ask_missing_statements(console, config_path, period, bank):
+    """Offer to provide a missing card statement; only the comparison is repeated."""
+    from goco.controller.commands import ReconcilePeriod
+    from .diagnostics import period_bank_lines, provided_lines
+    while bank and bank.get('gaps'):
+        choice = console.choose('Kreditkartenabrechnung fehlt – wie weiter?',
+                                ['Lokale PDF-Datei angeben', 'PDF liegt jetzt im Drive-Ordner – erneut suchen',
+                                 'Überspringen (Zahlungsabgleich bleibt unvollständig)'])
+        if choice == 0:
+            path = console.read_text('Pfad zur Kreditkartenabrechnung (PDF), q = zurück:')
+            if not path:
+                continue
+            command = ReconcilePeriod(period, (path.strip().strip('"'),))
+        elif choice == 1:
+            command = ReconcilePeriod(period, rescan_drive=True)
+        else:
+            console.write('Der Zahlungsabgleich bleibt unvollständig. Die Belege sind gesammelt.')
+            return
+        again = dispatch(config_path, command)
+        if again.error is not None:
+            console.write(f'Der Abgleich konnte nicht wiederholt werden: {again.error}')
+            continue
+        for line in provided_lines(again.data) + period_bank_lines(again.data):
+            console.write(line)
+        console.write()
+        bank = again.data
 
 
 def _add_mailbox(console, config_path):

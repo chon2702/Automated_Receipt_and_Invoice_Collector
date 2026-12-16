@@ -8,7 +8,7 @@ import sys
 
 from ..controller import dispatch
 from ..controller.commands import (
-    BankCheck, Collect, CollectPeriod, DocumentFields, ExportPeriod, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
+    BankCheck, Collect, CollectPeriod, DocumentFields, ExportPeriod, ReconcilePeriod, DriveCheck, DriveCollect, DriveLogin, ExportReport, ImportDocument,
     ListServices, Login, RebuildIndex, SetDriveFolder, Status, ValidateConfig, VerifyDocument,
 )
 from ..models import DOCUMENT_TYPES
@@ -190,6 +190,11 @@ def _period_command(args):
     return CollectPeriod(args.period, getattr(args, 'zip', False))
 
 
+def reconcile_lines(data):
+    from .diagnostics import period_bank_lines, provided_lines
+    return provided_lines(data) + period_bank_lines(data)
+
+
 def bank_lines(data):
     from .diagnostics import bank_check_lines
     return bank_check_lines(data)
@@ -324,6 +329,13 @@ def _parser():
     bank.add_argument('statements', nargs='+', help='eine oder mehrere Abrechnungen als PDF')
     bank.set_defaults(build=lambda args: BankCheck(_period_command(args).period, tuple(args.statements)),
                       render=lambda data, args: [print(safe_text(line)) for line in bank_lines(data)])
+    again = sub.add_parser('reconcile-period', help='Kartenabgleich eines Zeitraums erneut ausführen, ohne Belege '
+                                                    'neu zu sammeln; optional mit lokaler Kreditkartenabrechnung')
+    again.add_argument('period', help='z. B. 2026-10 oder 2026')
+    again.add_argument('--statement', action='append', default=[], help='Kreditkartenabrechnung als PDF (mehrfach möglich)')
+    again.add_argument('--drive', action='store_true', help='Drive-Ordner nur nach neuen Kreditkartenabrechnungen durchsuchen')
+    again.set_defaults(build=lambda args: ReconcilePeriod(_period_command(args).period, tuple(args.statement), args.drive),
+                       render=lambda data, args: [print(safe_text(line)) for line in reconcile_lines(data)])
     index = sub.add_parser('index').add_subparsers(dest='action', required=True)
     index.add_parser('rebuild').set_defaults(build=lambda args: RebuildIndex(), render=_render_json)
     return parser

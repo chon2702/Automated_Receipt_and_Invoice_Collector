@@ -328,7 +328,7 @@ class GocoApp(App):
     .section { text-style: bold; margin-top: 1; }
     .muted { color: $foreground 80%; }
     #actions { height: 3; }
-    #actions #period-year { width: 11; }
+    #actions #period-year { width: 14; }
     #actions #period-month { width: 20; }
     #actions Select { min-width: 10; }
     #actions Button { min-width: 10; width: 1fr; }

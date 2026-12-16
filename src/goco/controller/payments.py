@@ -7,7 +7,7 @@ recognized provider AND a labelled total/payment amount has the matching explici
 payment needs the same invoice. Everything weaker is a candidate.
 """
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import hashlib
 import json
@@ -67,6 +67,9 @@ class CoverageGap:
     first: date
     last: date
     next_statement: bool  # the missing days lie after the card's latest statement
+    # Only the month's last day is open because the card's billing cycle ends the day before:
+    # the day belongs to the next statement. It stays uncovered, but is no action for the user.
+    boundary: bool = False
 
 
 @dataclass
@@ -82,6 +85,17 @@ class PeriodOverview:
     complete: bool
     search_months: list = field(default_factory=list)
     collection_complete: bool = False
+
+    @property
+    def open_gaps(self):
+        """Coverage gaps the user can act on; billing-cycle boundaries are left out."""
+        return [gap for gap in self.gaps if not gap.boundary]
+
+
+def billing_boundary(first, last, latest):
+    """Only a month's last day is open, right after the card's latest statement (cycle ends the day before)."""
+    return (latest is not None and first == last == latest + timedelta(days=1)
+            and (last + timedelta(days=1)).day == 1)
 
 
 def provider_labels():
@@ -128,7 +142,8 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
         latest = max((s.end for s in own), default=None)
         for gap_start, gap_end in bank.coverage_gaps(first, last, own):
             gaps.append(CoverageGap(card, card_label(card, labels), gap_start, gap_end,
-                                    latest is not None and gap_start > latest))
+                                    latest is not None and gap_start > latest,
+                                    billing_boundary(gap_start, gap_end, latest)))
 
     # Invoices collected from one month before to one month after the period: invoices often
     # arrive before or after the card is charged.

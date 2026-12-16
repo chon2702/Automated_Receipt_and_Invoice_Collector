@@ -485,9 +485,9 @@ class GocoApp(App):
         self.fill_invoices()
         self.fill_review()
         notice = self.screen_stack[0].query_one('#notice', Static)
-        if overview.gaps:
-            gap = overview.gaps[0]
-            more = f' (+{len(overview.gaps) - 1} weitere)' if len(overview.gaps) > 1 else ''
+        if overview.open_gaps:
+            gap = overview.open_gaps[0]
+            more = f' (+{len(overview.open_gaps) - 1} weitere)' if len(overview.open_gaps) > 1 else ''
             notice.update(Text.assemble(('▲ Kreditkartenabrechnung fehlt: ', 'bold yellow'),
                                         f'{gap.card_label.replace("…", "Karte …")}, {day(gap.first)}'
                                         + (f'–{day(gap.last)}' if gap.last != gap.first else '') + more
@@ -495,7 +495,7 @@ class GocoApp(App):
             notice.remove_class('hidden')
         else:
             notice.add_class('hidden')
-        self.screen_stack[0].query_one('#recovery', Button).set_class(not bool(overview.gaps), 'hidden')
+        self.screen_stack[0].query_one('#recovery', Button).set_class(not bool(overview.open_gaps), 'hidden')
 
     def visible_payments(self):
         search = self.screen_stack[0].query_one('#search', Input).value.strip().lower()
@@ -545,7 +545,11 @@ class GocoApp(App):
                  f'Karten: {", ".join(o.cards.values())}',
                  f'Belege im Suchzeitraum: {len(o.invoices)} eindeutige Originale (Abruf einen Monat davor bis einen Monat danach)',
                  'Kartenabgleich: ' + ('keine Abrechnungen vorhanden' if not o.cards else
-                                       'vollständig' if o.complete else 'unvollständig – eine Abrechnung fehlt'),
+                                       'vollständig' if o.complete else
+                                       'unvollständig – eine Abrechnung fehlt' if o.open_gaps else
+                                       'vollständig bis auf die Abrechnungsgrenze am Monatsende'),
+                 *[f'{gap.card_label.replace("…", "Karte …")}: {day(gap.first)} gehört zur nächsten Abrechnung '
+                   '(noch nicht geprüft)' for gap in o.gaps if gap.boundary],
                  f'{sum(p.kind == CREDIT for p in o.payments)} Gutschriften · '
                  f'{sum(p.kind == SETTLEMENT for p in o.payments)} Kartenausgleiche · '
                  f'{sum(bool(p.fee) for p in o.payments)} Zahlungen mit separatem Auslandsentgelt',
@@ -568,7 +572,7 @@ class GocoApp(App):
         table.clear()
         todo = {REVIEW: 'Passende Rechnung auswählen', MISSING: 'Rechnung beschaffen oder hinzufügen',
                 UNASSIGNED: 'Händler prüfen'}
-        for gap in self.overview.gaps:
+        for gap in self.overview.open_gaps:
             table.add_row(day(gap.first), gap.card_label, '', Text('▲ Abrechnung fehlt', style='yellow'),
                           'Kreditkartenabrechnung hinzufügen', key='gap|' + str(len(table.rows)))
         for p in self.overview.payments:
@@ -727,8 +731,8 @@ class GocoApp(App):
 
     @on(Button.Pressed, '#recovery')
     def recovery(self):
-        if self.overview and self.overview.gaps:
-            self.recover(self.overview.gaps[0])
+        if self.overview and self.overview.open_gaps:
+            self.recover(self.overview.open_gaps[0])
 
     def recover(self, gap):
         def done(result):
@@ -821,7 +825,7 @@ class GocoApp(App):
     def open_detail(self, event):
         key = event.row_key.value
         if key.startswith('gap|'):
-            self.recover(self.overview.gaps[int(key[4:])])
+            self.recover(self.overview.open_gaps[int(key[4:])])
             return
         payment = next(p for p in self.overview.payments if p.key == key)
 

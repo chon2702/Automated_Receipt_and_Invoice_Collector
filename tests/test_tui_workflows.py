@@ -74,7 +74,9 @@ def test_failed_retry_invalidates_success(config_file, monkeypatch):
     assert workflow.coverage()['2026-10']
     Collector.fails = True
     workflow.collect('2026-10')
-    assert not any(workflow.coverage().values())
+    assert workflow.coverage()['2026-10'] is False
+    assert workflow.coverage()['2026-09'] is True  # successful adjacent scans are reused
+    assert workflow.coverage()['2026-11'] is True
 
 
 def test_real_local_import_assignment_export_restart(config_file, tmp_path):

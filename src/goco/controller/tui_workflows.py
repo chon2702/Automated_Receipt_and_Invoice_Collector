@@ -74,15 +74,19 @@ class Workflows:
         results = []
         with WriterLock(self.config.state_dir):
             coverage = self.coverage()
+            previous = coverage.copy()
+            targets = [(period, central)] + [(month, [month]) for month in (months[0], months[-1])
+                                            if previous.get(month) is not True]
+            requested = {month for _, group in targets for month in group}
             # Invalidate first; interrupted or later failing scans cannot leave stale success.
-            for month in months:
+            for month in requested:
                 coverage[month] = False
             def save():
                 atomic_json(self.coverage_path, {'schema_version': 1, 'config_sha256': self.fingerprint,
                                                 'months': coverage, 'runs_sha256': self.run_fingerprint()})
             save()
             clients, errors = connect_drive(self.config, interactive=False)
-            for target, covered in [(period, central), (months[0], [months[0]]), (months[-1], [months[-1]])]:
+            for target, covered in targets:
                 progress(f'Abruf {target}: Gmail und Drive …')
                 summary = PeriodCollector(self.config, self.store, drive_clients=clients, drive_errors=errors,
                     progress=lambda box, count: progress(f'Gmail: {count} Nachrichten geprüft'),
@@ -101,6 +105,31 @@ class Workflows:
                 save()
                 results.append(summary)
         return results
+
+    def check_connections(self, mailbox_id):
+        from goco.controller.guided import _connect
+        from goco.controller.drive import make_drive_client
+        mailbox = self.config.mailbox(mailbox_id)
+        if _connect(mailbox) is None:
+            raise ValueError('gmail_unavailable')
+        drive = False
+        if mailbox.get('drive_folder_url'):
+            from goco.models.integrations.drive import folder_id_from_link
+            make_drive_client(mailbox).folder(folder_id_from_link(mailbox['drive_folder_url']))
+            drive = True
+        return {'gmail_connected': True, 'drive_connected': drive}
+
+    def set_storage(self, directory):
+        from goco.models.accounts.profiles import _raw, _save
+        directory = Path(directory).expanduser().resolve()
+        if directory.exists() and not directory.is_dir():
+            raise ValueError('storage_not_directory')
+        # Switch the validated profile pointer only. Never copy, merge or delete archives.
+        with WriterLock(self.config.state_dir):
+            data = _raw(self.config_path)
+            data['storage_root'] = str(directory)
+            _save(self.config_path, data)
+        self.refresh()
 
     def assign(self, payment, document_id):
         invoice = next((d for d in self.store.documents() if d.document_id == document_id), None)

@@ -32,7 +32,7 @@ LAUNCHER = 'goco invoice.exe'
 RUNTIME = ['certifi', 'cffi', 'charset-normalizer', 'cryptography', 'defusedxml', 'google-auth',
            'google-auth-oauthlib', 'idna', 'jaraco.classes', 'jaraco.context', 'jaraco.functools',
            'keyring', 'pypdf', 'more-itertools', 'oauthlib', 'pyasn1', 'pyasn1_modules', 'pycparser',
-           'pywin32-ctypes', 'requests', 'requests-oauthlib', 'tzdata', 'urllib3', 'textual', 'rich', 'markdown-it-py', 'mdit-py-plugins', 'platformdirs', 'typing-extensions', 'linkify-it-py', 'mdurl']
+           'pywin32-ctypes', 'requests', 'requests-oauthlib', 'tzdata', 'urllib3', 'textual', 'rich', 'markdown-it-py', 'mdit-py-plugins', 'platformdirs', 'typing-extensions', 'linkify-it-py', 'mdurl', 'Pygments']
 FORBIDDEN_NAMES = ('oauth-client', 'token', 'credentials', 'client_secret')
 WHEEL_TARGET = ['--platform', 'win_amd64', '--python-version', '3.12', '--implementation', 'cp',
                 '--abi', 'cp312', '--only-binary=:all:']

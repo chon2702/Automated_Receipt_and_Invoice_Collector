@@ -25,50 +25,51 @@ Python, Git oder andere Entwicklungswerkzeuge werden nicht benötigt.
    „Testnutzer“ eintragen (im Testmodus läuft die Anmeldung nach 7 Tagen ab).
 4. Einen OAuth-Client vom Typ „Desktop-App“ erstellen und die JSON-Datei
    herunterladen.
-5. Die Datei als oauth-client.json im Ordner Konfiguration neben
-   config.json ablegen. Beim nächsten Start wird sie in das persönliche
-   Profil übernommen.
+5. Die heruntergeladene JSON-Datei beim ersten Start im Programm auswählen.
+   Sie wird in das persönliche Profil übernommen. Keine Datei muss umbenannt
+   und keine Konfiguration von Hand bearbeitet werden.
 
 
 3. Erster Start
-1. goco invoice.exe starten und die eigene Gmail-Adresse eingeben.
-2. Monat oder „Ganzes Jahr“ wählen und „Abruf starten“ bestätigen.
-3. Im Browser dieselbe Adresse wählen und den Lesezugriff erlauben.
-Weitere Postfächer: im Startmenü „E-Mail-Konten verwalten“.
+1. goco invoice.exe doppelklicken. Die GOCO-Oberfläche öffnet sich.
+2. In der Einrichtung Gmail-Adresse, OAuth-Datei und Belegordner auswählen.
+   Optional den freigegebenen Drive-Ordnerlink einfügen und speichern.
+3. Unter Einstellungen Gmail und bei Bedarf Drive anmelden. Der Browser
+   fragt nach dem Lesezugriff; dort das gewünschte Google-Konto wählen.
+4. „Anmeldungen prüfen“ kontrolliert die bestehenden Verbindungen.
+Weitere Postfächer können unter Einstellungen hinzugefügt werden.
 
 
 4. Google-Drive-Ordner einrichten
-Der Ordner wird von jemand anderem gepflegt und für Ihr Konto freigegeben.
-Im Programmordner eine Eingabeaufforderung öffnen (in PowerShell jeweils
-.\goco.cmd statt goco.cmd schreiben) und eingeben:
-  goco.cmd drive set-folder "https://drive.google.com/drive/folders/..."
-  goco.cmd drive login
-  goco.cmd drive check
-Gehört der Ordner einem anderen Google-Konto als das Postfach:
-  goco.cmd drive set-folder "<Ordnerlink>" --account <Drive-Adresse>
-Das Programm liest nur. Es ändert und löscht nichts in Drive und
-durchsucht nur diesen Ordner mit seinen Unterordnern.
+Unter Einstellungen das Postfach auswählen, den freigegebenen Ordnerlink
+in das Drive-Feld einfügen und „Link speichern“ wählen. „Drive anmelden“
+öffnet die Google-Freigabe; „Zugriff prüfen“ kontrolliert den Ordner.
+Das Programm liest nur diesen Ordner und seine Unterordner; es ändert und
+löscht nichts in Drive. Für ein abweichendes Drive-Konto bleibt der
+fortgeschrittene Befehl goco.cmd drive set-folder "<Link>" --account <Adresse>.
 
 
 5. Monats- und Jahresabruf
-Im Startmenü einen Monat oder „Ganzes Jahr“ wählen. Gmail und Drive laufen
-gleichzeitig. Erkannte Belege landen im Ordner ihres Dienstes; bereits
-gespeicherte Belege werden nicht doppelt abgelegt, unveränderte Drive-
-Dateien nicht erneut geladen. Fällt eine Quelle aus, läuft die andere weiter.
-Der Zeitraum richtet sich nach E-Mail-Eingang bzw. Drive-Hochladedatum,
-nicht nach dem Rechnungsdatum.
-Befehlszeile: goco.cmd collect-period 2026-10   oder   goco.cmd collect-period 2026
+Oben Jahr und Monat oder „Ganzes Jahr“ auswählen und „Anzeigen“ wählen.
+„Abrufen“ startet Gmail und Drive gleichzeitig mit sichtbarem Fortschritt.
+Zur Belegzuordnung können Vor- und Folgemonat durchsucht werden. Dieser
+Suchzeitraum steht getrennt vom Zahlungs- und Exportzeitraum im Programm.
+Erfolgreich abgerufene Nachbarmonate werden nicht unnötig erneut gesammelt.
+Der gewählte Hauptzeitraum wird bei einem erneuten Abruf aktualisiert.
+Erkannte Belege landen im Ordner ihres Dienstes; Originale bleiben erhalten.
+Unveränderte Drive-Dateien werden nicht erneut geladen. Der Abrufordner
+folgt dem E-Mail-Eingang bzw. Drive-Hochladedatum, nicht dem Rechnungsdatum.
+Befehlszeile unverändert: goco.cmd collect-period 2026-10 oder 2026.
 
 
-6. Kartenabgleich
-Dateien im Drive-Ordner, deren Name mit „Kreditkartenabrechnung“ beginnt,
-werden als BW-Bank/LBBW-Mastercard-Abrechnung geprüft (Kontostände müssen
-stimmen) und getrennt von den Belegen gespeichert. Nach jedem Abruf zeigt
-das Programm je Anbieter: bezahlt mit Beleg, bezahlt ohne Beleg im Zeitraum,
-Beleg ohne erkannte Zahlung, unbekannte und mehrdeutige Zahlungen.
-Der Abgleich arbeitet auf Anbieterebene. Unterschiedliche Anzahlen sind
-Prüfhinweise, kein Nachweis fehlender Rechnungen.
-Einzelne Abrechnungen prüfen: goco.cmd bank-check 2026-10 "<PDF>"
+6. Kartenabgleich und Rechnungszuordnung
+Die Tabelle zeigt einzelne Zahlungen; Enter oder ein Klick öffnet Details,
+die vollständige Händlerbeschreibung und die Original-PDF. Eine automatische
+Zuordnung benötigt eindeutigen Gesamt-/Zahlungsbetrag, passende Währung,
+Anbieter und eine konfliktfreie Rechnung. Sonst bleibt der Fall zu prüfen.
+Rechnungen lassen sich manuell zuordnen, korrigieren oder entfernen; diese
+Entscheidungen bleiben nach dem Neustart gespeichert. „Abgleichen“ sammelt
+keine Belege erneut. Der fortgeschrittene CLI-Bericht bleibt verfügbar.
 
 
 7. Fehlende Kreditkartenabrechnung
@@ -85,7 +86,7 @@ Das ist eine Annahme, kein Nachweis, dass eine Karte noch aktiv ist.
 
 
 8. ZIP-Export
-Nach einem Abruf „ZIP-Datei erstellen“ wählen, oder:
+„ZIP export“ bzw. im Reiter Export „Belege als ZIP exportieren“ wählen, oder:
   goco.cmd export-period 2026-10      (ohne neuen Abruf)
   goco.cmd collect-period 2026-10 --zip
 Die ZIP-Datei liegt unter Belege\exports, z. B. Belege-2026-10.zip. Sie
@@ -99,8 +100,10 @@ Alle Befehle: goco.cmd --help
 - Belege, Kartenabrechnungen, ZIP-Dateien:
   Dokumente\goco_invoice_collector\Belege
 - Google-Anmeldungen: Windows-Anmeldeinformationsverwaltung
-Der Belegordner lässt sich in config.json (storage_root) ändern, solange
-das Programm nicht läuft. Bereits gespeicherte Belege vorher mitverschieben.
+Unter Einstellungen > Speicherort wählen einen anderen Belegordner auswählen.
+Die Bestätigung erklärt den Wechsel: Es wird nichts verschoben, zusammengeführt
+oder gelöscht. Das bisherige Archiv bleibt an seinem Ort; durch erneute Auswahl
+kann zu ihm zurückgekehrt werden.
 Bitte keine Konfiguration, OAuth-Datei, Anmeldung oder Belege weitergeben.
 
 
@@ -116,7 +119,7 @@ Ordner aus Abschnitt 9 selbst.
 11. Bekannte Grenzen
 - Bildscans ohne Text werden nicht gelesen (kein OCR); sie stehen zur Prüfung.
 - Kartenabgleich nur für BW-Bank/LBBW-CorporateWorld-Mastercard-PDFs,
-  keine Girokonto-Auszüge, keine Beträge aus Rechnungen.
+  keine Girokonto-Auszüge. Andere Rechnungsformate bleiben gegebenenfalls zur Prüfung.
 - Dauert die Auswertung einer PDF länger als zehn Sekunden, wird sie für
   diese Datei abgebrochen und zur Prüfung vorgemerkt.
 - Der Katalog enthält 39 Dienste und zwei Firmenkonten für unklare Dienste.

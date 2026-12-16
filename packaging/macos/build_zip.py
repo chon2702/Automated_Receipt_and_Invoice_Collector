@@ -300,7 +300,12 @@ def write_zip(folder, archive):
             else:
                 info = zipfile.ZipInfo.from_file(path, name)
                 info.create_system = 3
-                mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+                # Windows does not retain Unix execute bits from extracted conda files.
+                # The validated Mach-O binaries and starter must still be executable in the ZIP.
+                with path.open('rb') as source:
+                    magic = source.read(4)
+                executable = magic in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf')
+                mode = 0o755 if path.stat().st_mode & 0o111 or executable or path.suffix == '.command' else 0o644
                 info.external_attr = (stat.S_IFREG | mode) << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
                 with path.open('rb') as source, zip_file.open(info, 'w') as target:

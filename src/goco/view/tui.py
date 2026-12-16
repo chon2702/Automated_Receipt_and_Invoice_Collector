@@ -76,15 +76,25 @@ class FilePicker(ModalScreen):
     """Keyboard and mouse file selection; no Tk or terminal drag-and-drop dependency."""
     BINDINGS = [Binding('escape', 'dismiss', 'Abbrechen')]
 
+    def __init__(self, *, directory=False, extensions=('.pdf',), initial=None):
+        super().__init__()
+        self.directory, self.extensions = directory, extensions
+        self.initial = Path(initial) if initial else Path.home()
+
     def compose(self):
         with Vertical(id='picker'):
-            yield Label('PDF auswählen', classes='title')
-            yield Input(value=str(Path.home()), id='browse-path')
+            yield Label('Ordner auswählen' if self.directory else 'Datei auswählen', classes='title')
+            yield Input(value=str(self.initial), id='browse-path')
             yield Button('Ordner / Pfad anzeigen', id='browse')
-            yield DirectoryTree(Path.home(), id='files')
+            yield DirectoryTree(self.initial if self.initial.is_dir() else self.initial.parent, id='files')
             with Horizontal(classes='buttons'):
                 yield Button('Auswählen', id='choose', variant='primary')
                 yield Button('Abbrechen', id='cancel-pick')
+
+    @on(DirectoryTree.DirectorySelected)
+    def directory_selected(self, event):
+        if self.directory:
+            self.query_one('#browse-path', Input).value = str(event.path)
 
     @on(DirectoryTree.FileSelected)
     def file_selected(self, event):
@@ -99,14 +109,41 @@ class FilePicker(ModalScreen):
     @on(Button.Pressed, '#choose')
     def choose(self):
         path = local_pdf_path(self.query_one('#browse-path', Input).value)
-        if path and path.is_file() and path.suffix.casefold() == '.pdf':
+        if path and ((self.directory and path.is_dir()) or
+                     (not self.directory and path.is_file() and path.suffix.casefold() in self.extensions)):
             self.dismiss(path)
         else:
-            self.app.notify('Bitte eine vorhandene PDF-Datei auswählen.', severity='warning')
+            self.app.notify('Bitte einen gültigen Ordner oder eine passende Datei auswählen.', severity='warning')
 
     @on(Button.Pressed, '#cancel-pick')
     def cancel(self):
         self.dismiss(None)
+
+
+class StorageChange(ModalScreen):
+    BINDINGS = [Binding('escape', 'dismiss', 'Abbrechen')]
+
+    def __init__(self, old, new):
+        super().__init__()
+        self.old, self.new = old, new
+
+    def compose(self):
+        with VerticalScroll(id='dialog'):
+            yield Label('Belegordner ändern', classes='title')
+            yield Label(Text(f'Bisher: {self.old}\nNeu: {self.new}'))
+            yield Label('Es werden keine Belege verschoben, zusammengeführt, überschrieben oder gelöscht. '
+                        'Das bisherige Archiv bleibt erhalten. Der neue Ordner wird als eigenes Archiv verwendet.')
+            with Horizontal(classes='buttons'):
+                yield Button('Diesen Ordner verwenden', id='storage-confirm', variant='primary')
+                yield Button('Abbrechen', id='storage-cancel')
+
+    @on(Button.Pressed, '#storage-confirm')
+    def confirm(self):
+        self.dismiss(True)
+
+    @on(Button.Pressed, '#storage-cancel')
+    def cancel(self):
+        self.dismiss(False)
 
 
 class ImportDialog(ModalScreen):
@@ -139,7 +176,7 @@ class ImportDialog(ModalScreen):
     def save(self):
         path = local_pdf_path(self.query_one('#import-path', Input).value)
         account = self.query_one('#import-account', Select).value
-        if path and path.is_file() and path.suffix.lower() == '.pdf' and account is not Select.BLANK:
+        if path and path.is_file() and path.suffix.lower() == '.pdf' and account is not Select.NULL:
             self.dismiss((path, account))
         else:
             self.app.notify('Bitte PDF und Dienst auswählen.', severity='warning')
@@ -289,9 +326,12 @@ class GocoApp(App):
     .section { text-style: bold; margin-top: 1; }
     .muted { color: $foreground 80%; }
     #actions { height: 3; }
-    #actions Input { width: 15; }
+    #actions #period-year { width: 11; }
+    #actions #period-month { width: 20; }
+    #actions Select { min-width: 10; }
     #actions Button { min-width: 10; width: 1fr; }
-    #operation { height: 2; color: $secondary; }
+    #operation { height: 1; color: $secondary; }
+    #scope-note { height: 2; color: $foreground 85%; }
     #filters { height: 3; margin: 0 1; }
     #counts { height: 2; }
     #notice { max-height: 3; }
@@ -328,23 +368,30 @@ class GocoApp(App):
     BINDINGS = [Binding('ctrl+f', 'search', 'Suchen'), Binding('ctrl+t', 'toggle_theme', 'Hell/Dunkel'),
                 Binding('f5', 'reload', 'Neu laden'), Binding('q', 'quit', 'Beenden')]
 
-    def __init__(self, config_path, period, overview_loader=None, workflows=None):
+    def __init__(self, config_path, period, overview_loader=None, workflows=None, show_settings=False):
         super().__init__()
         from goco.controller.tui_workflows import Workflows
         self.workflows = workflows or (Workflows(config_path) if overview_loader is None else None)
         self.config_path, self.period, self.loader = config_path, period, overview_loader
         self.busy = False
+        self.start_settings = show_settings
         self.overview, self.manual, self.shown_gaps = None, {}, set()
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=False)
         with Horizontal(id='actions'):
-            yield Input(value=self.period, placeholder='JJJJ-MM / JJJJ', id='period')
+            from datetime import date
+            year = int(self.period[:4])
+            yield Select([(str(y), y) for y in range(min(year, date.today().year - 10), max(year, date.today().year) + 1)],
+                         value=year, allow_blank=False, id='period-year')
+            yield Select([(name, n) for n, name in enumerate(MONTHS, 1)] + [('Ganzes Jahr', 0)],
+                         value=int(self.period[5:]) if len(self.period) == 7 else 0, allow_blank=False, id='period-month')
             yield Button('Anzeigen', id='show-period')
             yield Button('Abrufen', id='collect', variant='primary')
             yield Button('Abgleichen', id='reconcile')
             yield Button('ZIP export', id='export-now')
-        yield Static('Bereit · Abruf durchsucht auch den Vor- und Folgemonat.', id='operation')
+        yield Static('Bereit', id='operation')
+        yield Static('', id='scope-note')
         with TabbedContent(initial='payments', id='tabs'):
             with TabPane('Übersicht', id='overview'):
                 with VerticalScroll():
@@ -389,6 +436,7 @@ class GocoApp(App):
         self.register_theme(GOCO_LIGHT)
         self.theme = 'goco-dunkel'
         self.sub_title = period_label(self.period)
+        self.update_scope_note()
         table = self.screen_stack[0].query_one('#table', DataTable)
         for label, key, width in [('Datum', 'date', 10), ('Händler', 'merchant', 17),
                                   ('Karte', 'card', 5), ('Betrag', 'amount', 11), ('Status', 'status', 19)]:
@@ -398,6 +446,9 @@ class GocoApp(App):
         self.screen_stack[0].query_one('#review-table', DataTable).add_columns('Datum', 'Händler / Anbieter', 'Betrag', 'Status',
                                                               'Was ist zu tun?')
         self.fill_settings()
+        if self.start_settings:
+            self.screen_stack[0].query_one('#tabs', TabbedContent).active = 'settings'
+            self.notify('Einrichtung gespeichert. Jetzt Gmail und bei Bedarf Drive anmelden.', timeout=15)
         self.load()
 
     def load(self):
@@ -534,17 +585,20 @@ class GocoApp(App):
             return
         self.settings_config = config
         body.mount(Label('Gmail-Konten', classes='section'))
-        body.mount(Select([(b['address'], b['id']) for b in config.mailboxes], id='mailbox', prompt='Konto auswählen'))
+        body.mount(Select([(b['address'], b['id']) for b in config.mailboxes], id='mailbox', prompt='Konto auswählen',
+                          value=config.mailboxes[0]['id'] if config.mailboxes else Select.NULL))
         body.mount(Label('Anmeldestatus wird beim Zugriff geprüft.', classes='muted'))
         body.mount(Input(placeholder='Neue Gmail-/Workspace-Adresse', id='new-mailbox'))
         body.mount(Horizontal(Button('Konto hinzufügen', id='add-mailbox'), Button('Gmail anmelden', id='login'), classes='buttons'))
         body.mount(Label('Google-Drive-Ordner', classes='section'))
-        body.mount(Input(value='', placeholder='Ordnerlink des ausgewählten Kontos', id='drive-link'))
+        body.mount(Input(value=config.mailboxes[0].get('drive_folder_url', '') if config.mailboxes else '',
+                         placeholder='Ordnerlink des ausgewählten Kontos', id='drive-link'))
         body.mount(Horizontal(Button('Link speichern', id='save-drive'), Button('Zugriff prüfen', id='check-drive'), classes='buttons'))
-        body.mount(Button('Drive anmelden', id='login-drive'))
+        body.mount(Horizontal(Button('Drive anmelden', id='login-drive'), Button('Anmeldungen prüfen', id='check-connections'), classes='buttons'))
         body.mount(Label('Belegordner', classes='section'))
         body.mount(Label(str(config.storage_root)))
-        body.mount(Button('Ordner öffnen', id='open-storage'))
+        body.mount(Horizontal(Button('Ordner öffnen', id='open-storage'), Button('Speicherort wählen …', id='pick-storage'), classes='buttons'))
+        body.mount(Label('Ein neuer Speicherort wird nur ausgewählt. Vorhandene Belege bleiben unverändert am bisherigen Ort.', classes='muted'))
         body.mount(Label('Darstellung: Strg+T für Hell/Dunkel', classes='muted'))
         self.screen_stack[0].query_one('#export-dir', Input).value = str(config.storage_root / 'exports')
 
@@ -590,6 +644,8 @@ class GocoApp(App):
                         severity='warning' if failures else 'information')
         elif hasattr(result, 'exit_code') and result.exit_code:
             self.notify('Vorgang nicht vollständig: Abrechnung oder Anmeldung prüfen.', severity='warning')
+        elif isinstance(result, dict) and result.get('gmail_connected'):
+            self.notify('Gmail verbunden · ' + ('Drive verbunden' if result['drive_connected'] else 'kein Drive-Ordner eingerichtet'), timeout=10)
         elif isinstance(result, dict) and result.get('failed'):
             self.notify('ZIP unvollständig: Ein Original fehlt oder hat eine abweichende Prüfsumme.', severity='error')
         elif isinstance(result, dict) and 'path' in result:
@@ -601,7 +657,9 @@ class GocoApp(App):
     def change_period(self):
         if self.busy:
             return
-        value = self.screen_stack[0].query_one('#period', Input).value.strip()
+        year = self.screen_stack[0].query_one('#period-year', Select).value
+        month = self.screen_stack[0].query_one('#period-month', Select).value
+        value = f'{year:04d}-{month:02d}' if month else f'{year:04d}'
         from goco.controller.collect_period import period_months
         try:
             period_months(value, getattr(self, 'settings_config', None).timezone if hasattr(self, 'settings_config') else 'Europe/Berlin')
@@ -610,6 +668,7 @@ class GocoApp(App):
             return
         self.period = value
         self.sub_title = period_label(value)
+        self.update_scope_note()
         options = [(period_label(value), value)]
         if len(value) == 7:
             options.append((f'Jahr {value[:4]}', value[:4]))
@@ -617,6 +676,38 @@ class GocoApp(App):
         export.set_options(options)
         export.value = value
         self.load()
+
+    def update_scope_note(self):
+        from goco.controller.collect_period import period_months
+        from goco.controller.payments import _shift
+        months = period_months(self.period, 'Europe/Berlin')
+        before, after = _shift(months[0], -1)[0], _shift(months[-1], 1)[0]
+        self.screen_stack[0].query_one('#scope-note', Static).update(
+            f'Zahlungen / ZIP: {period_label(self.period)} · Belegsuche: {before} bis {after}\n'
+            'Nachbarmonate helfen bei der Zuordnung. ZIP enthält nur den gewählten Zeitraum.')
+
+    @on(Button.Pressed, '#pick-storage')
+    def pick_storage(self):
+        if self.busy or not self.workflows:
+            return
+        def selected(path):
+            if path and path.resolve() != self.settings_config.storage_root.resolve():
+                def confirmed(ok):
+                    if ok:
+                        def apply():
+                            self.workflows.set_storage(path)
+                            self.call_from_thread(self.fill_settings)
+                        self.run_operation(apply, 'Speicherort wird ausgewählt …')
+                self.push_screen(StorageChange(self.settings_config.storage_root, path), confirmed)
+        self.push_screen(FilePicker(directory=True, initial=self.settings_config.storage_root), selected)
+
+    @on(Button.Pressed, '#check-connections')
+    def check_connections(self):
+        selected = self.screen_stack[0].query_one('#mailbox', Select).value
+        if selected is Select.NULL:
+            self.notify('Bitte zuerst ein Konto auswählen.', severity='warning')
+        elif self.workflows:
+            self.run_operation(lambda: self.workflows.check_connections(selected), 'Gmail und Drive werden geprüft …')
 
     def collection_progress(self, message):
         self.screen_stack[0].query_one('#operation', Static).update(message)
@@ -659,7 +750,7 @@ class GocoApp(App):
 
     @on(Select.Changed, '#mailbox')
     def mailbox_changed(self, event):
-        if event.value is Select.BLANK:
+        if event.value is Select.NULL:
             return
         box = self.settings_config.mailbox(event.value)
         self.screen_stack[0].query_one('#drive-link', Input).value = box.get('drive_folder_url', '')
@@ -678,7 +769,7 @@ class GocoApp(App):
         selected = self.screen_stack[0].query_one('#mailbox', Select).value
         address = self.screen_stack[0].query_one('#new-mailbox', Input).value
         link = self.screen_stack[0].query_one('#drive-link', Input).value
-        if action != 'add-mailbox' and selected is Select.BLANK:
+        if action != 'add-mailbox' and selected is Select.NULL:
             self.notify('Bitte zuerst ein Konto auswählen.', severity='warning')
             return
         def perform():
@@ -784,13 +875,23 @@ def make_loader(config_path, period):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='goco-tui')
-    parser.add_argument('--config', required=True)
+    import sys
+    package_template = Path(sys.executable).parent.parent / 'Konfiguration' / 'config.json'
+    source_template = Path(__file__).resolve().parents[3] / 'config' / 'manager.example.json'
+    parser.add_argument('--config', default=str(package_template if package_template.exists() else source_template))
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
     previous = datetime.now(ZoneInfo('Europe/Berlin')).replace(day=1) - timedelta(days=1)
     parser.add_argument('--period', default=f'{previous:%Y-%m}')
     args = parser.parse_args(argv)
-    GocoApp(args.config, args.period).run()
+    from goco.models.accounts.profiles import prepare_profile, needs_setup
+    config_path = prepare_profile(args.config)
+    first_start = needs_setup(config_path)
+    if first_start:
+        from goco.view.tui_setup import SetupApp
+        if not SetupApp(config_path).run():
+            return
+    GocoApp(config_path, args.period, show_settings=first_start).run()
 
 
 if __name__ == '__main__':

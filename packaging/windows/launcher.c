@@ -1,7 +1,7 @@
 /* "goco invoice.exe": start the interactive German collection from the
    unpacked folder. It runs the bundled Python with the bundled manager configuration:
 
-       runtime\python.exe -I -X utf8 -m goco --config Konfiguration\config.json start
+       runtime\python.exe -I -X utf8 -m goco.view.tui --config Konfiguration\config.json
 
    Build (any OS):  python -m ziglang cc -target x86_64-windows-gnu -O2 -municode
                     launcher.c -o "goco invoice.exe" -luser32
@@ -36,7 +36,7 @@ int wmain(void)
     if (GetFileAttributesW(config) == INVALID_FILE_ATTRIBUTES)
         return fail(L"Die Datei \x201EKonfiguration\\config.json\x201C fehlt. Bitte das Paket erneut entpacken.");
 
-    swprintf(command, 2 * PATH_CHARS, L"\"%ls\" -I -X utf8 -m goco --config \"%ls\" start", python, config);
+    swprintf(command, 2 * PATH_CHARS, L"\"%ls\" -I -X utf8 -m goco.view.tui --config \"%ls\"", python, config);
 
     /* Ctrl+C belongs to the Python process; the launcher only waits for it. */
     SetConsoleCtrlHandler(NULL, TRUE);

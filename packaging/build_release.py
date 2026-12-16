@@ -444,6 +444,8 @@ def release_entries(cache, build, target):
     entries['Rechnungsabruf/Konfiguration/config.json'] = Entry(manager_config())
     entries['Rechnungsabruf/Konfiguration/card_users.example.json'] = Entry(
         canonical_text((ROOT/'config/card_users.example.json').read_bytes()))
+    if build.get('card_users'):  # internal build: the real VA/VL/Admin mapping, installed on first start
+        entries['Rechnungsabruf/Konfiguration/card_users.json'] = Entry(build['card_users'])
     platform = 'windows' if target == 'windows' else 'macos'
     entries['Rechnungsabruf/ANLEITUNG.txt'] = Entry(canonical_text((ROOT/'packaging'/platform/'ANLEITUNG.txt').read_bytes()))
     if target == 'windows':
@@ -498,7 +500,38 @@ def remove_leftovers(output):
         else:
             path.unlink()
 
-def build_release(output, cache):
+INTERNAL_CONFIG = ROOT/'private'/'internal-config.txt'  # git-ignored: folder that holds card_users.json
+
+
+def internal_card_users(folder=None):
+    """The validated card_users.json of an internal build; a missing or incomplete file stops the build."""
+    if folder is None:
+        if not INTERNAL_CONFIG.is_file():
+            raise ValueError('Interner Build: kein Ordner für card_users.json angegeben. --internal-config '
+                             'ORDNER verwenden oder den Ordner in private/internal-config.txt eintragen.')
+        folder = INTERNAL_CONFIG.read_text(encoding='utf-8-sig').strip()
+    folder = Path(folder)
+    path = folder/'card_users.json'
+    if not path.is_file():
+        doubled = folder/'card_users.json.json'
+        hint = f' Dort liegt {doubled.name}: bitte in card_users.json umbenennen.' if doubled.is_file() else ''
+        raise ValueError(f'Interner Build: {path} fehlt.{hint}')
+    import sys as _sys
+    if str(ROOT/'src') not in _sys.path:
+        _sys.path.insert(0, str(ROOT/'src'))
+    from goco.models import card_users
+    try:
+        users = card_users.load(path)
+    except card_users.CardUserError as error:
+        raise ValueError(f'Interner Build: {path.name} ist ungültig ({error}).') from None
+    for user in users:
+        if card_users.is_placeholder(user.email) or not user.cards:
+            raise ValueError(f'Interner Build: {path.name} braucht für {user.name} eine echte E-Mail-Adresse '
+                             'und die Kartenendung (card_last4).')
+    return canonical_text(path.read_bytes())
+
+
+def build_release(output, cache, card_users=None):
     if not check_generated_catalog(ROOT):
         raise ValueError('Catalog outputs are stale. Run packaging/generate_catalog.py.')
 
@@ -507,10 +540,16 @@ def build_release(output, cache):
     output.mkdir(parents=True, exist_ok=True)
     with exclusive(output):
         remove_leftovers(output)
-        return _build_release(output, cache)
+        return _build_release(output, cache, card_users)
 
-def _build_release(output, cache):
-    build = identity()
+def _build_release(output, cache, card_users=None):
+    base = identity()
+    build = dict(base)
+    if card_users is not None:
+        # Internal edition: its own build ID, so it never collides with the generic build of the same source.
+        build.update(edition='internal', card_users=card_users, card_users_sha256=sha256(card_users))
+        build['build_id'] = base['version']+'+'+sha256(json_bytes(dict(
+            build_id=base['build_id'], card_users_sha256=build['card_users_sha256'])))[:12]
     if not BUILD_ID.fullmatch(build['build_id']):
         raise ValueError(f'Version {build["version"]!r} in pyproject.toml gives an unusable build ID')
     origin = provenance(build)
@@ -531,11 +570,13 @@ def _build_release(output, cache):
             repeat.unlink()
             artifacts[filename] = dict(sha256=digest, size=archive.stat().st_size, target=target)
             print(target, build['build_id'], digest)
-        if identity() != build:
+        if identity() != base:
             raise ValueError('Source inputs changed during the release build; retry.')
         record = dict(schema_version=RELEASE_SCHEMA, version=build['version'], build_id=build['build_id'],
                       source_sha256=build['source_sha256'], artifacts=artifacts,
                       reproducibility_checked=True)
+        if card_users is not None:
+            record.update(edition='internal', card_users_sha256=build['card_users_sha256'])
         (stage/'release.json').write_bytes(json_bytes(record))
         sums = ''.join(value['sha256']+'  '+filename+chr(10) for filename,value in sorted(artifacts.items()))
         (stage/'SHA256SUMS.txt').write_text(sums, encoding='utf-8', newline=chr(10))
@@ -604,6 +645,11 @@ def main():
                         help='pin new runtime bundles from reviewed platform builds')
     parser.add_argument('--backup-runtimes', type=Path, metavar='FOLDER',
                         help='copy the pinned runtime bundles and the lock to FOLDER, verifying their hashes')
+    parser.add_argument('--internal', action='store_true',
+                        help='internal build: include the real card_users.json (folder from --internal-config '
+                             'or private/internal-config.txt); stops if it is missing or incomplete')
+    parser.add_argument('--internal-config', type=Path, metavar='FOLDER',
+                        help='folder that holds card_users.json for --internal')
     args = parser.parse_args()
     try:
         if args.verify:
@@ -625,7 +671,8 @@ def main():
             default = ROOT/('build/platform-inputs' if args.refresh_runtimes else 'dist')
             bootstrap(args.cache.resolve(), (args.inputs or default).resolve(), args.refresh_runtimes)
             return
-        build_release(args.output.resolve(), args.cache.resolve())
+        card_users = internal_card_users(args.internal_config) if (args.internal or args.internal_config) else None
+        build_release(args.output.resolve(), args.cache.resolve(), card_users)
     except (ValueError, OSError) as error:
         sys.exit('Release build stopped: '+str(error))
 

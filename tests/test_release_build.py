@@ -974,3 +974,64 @@ def test_read_zip_rejects_special_rights_types_and_zero_permissions(tmp_path, mo
         archive.writestr(entry, b'content')
     with pytest.raises(ValueError, match='Unsupported ZIP'):
         read_entries(path)
+
+
+def internal_folder(tmp_path, data=None, name='card_users.json'):
+    folder = tmp_path/'INV'
+    folder.mkdir(parents=True, exist_ok=True)
+    data = data or {'VA': {'email': 'va.person@example.test', 'statement_folder': 'Kreditkarte LBBW VA', 'card_last4': '8292'},
+                    'VL': {'email': 'vl.person@example.test', 'statement_folder': 'Kreditkarte LBBW VL -5384', 'card_last4': '5384'},
+                    'Admin': {'email': 'admin.person@example.test', 'statement_folder': ['Kreditkarte LBBW VL -5384', 'Kreditkarte LBBW VA'],
+                              'card_last4': ['5384', '8292']}}
+    (folder/name).write_text(json.dumps(data), encoding='utf-8')
+    return folder
+
+
+def test_internal_build_needs_a_complete_card_users_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_release, 'INTERNAL_CONFIG', tmp_path/'missing.txt')
+    with pytest.raises(ValueError, match='kein Ordner'):
+        build_release.internal_card_users()
+    with pytest.raises(ValueError, match='umbenennen'):  # a doubled .json extension is named in the error
+        build_release.internal_card_users(internal_folder(tmp_path, name='card_users.json.json'))
+    placeholder = internal_folder(tmp_path / 'p', {'VA': {'email': 'VA_EMAIL_PLACEHOLDER', 'statement_folder': 'A',
+                                                          'card_last4': '8292'}})
+    with pytest.raises(ValueError, match='echte E-Mail'):
+        build_release.internal_card_users(placeholder)
+    pointer = tmp_path/'internal-config.txt'
+    pointer.write_text(str(internal_folder(tmp_path)), encoding='utf-8')
+    monkeypatch.setattr(build_release, 'INTERNAL_CONFIG', pointer)
+    data = build_release.internal_card_users()
+    assert json.loads(data)['Admin']['card_last4'] == ['5384', '8292']
+
+
+def test_internal_build_ships_the_file_under_its_own_build_id(tmp_path, monkeypatch):
+    marker = tmp_path/'lock.json'
+    marker.write_text('{}')
+    monkeypatch.setattr(build_release, 'LOCK', marker)
+    monkeypatch.setattr(build_release, 'identity', lambda: BUILD)
+    monkeypatch.setattr(build_release, 'git', lambda *arguments: None)
+
+    def entries(cache, info, target):
+        files = {'Rechnungsabruf/app.py': Entry(b'app')}
+        if info.get('card_users'):
+            files['Rechnungsabruf/Konfiguration/card_users.json'] = Entry(info['card_users'])
+        return packaged(files, target, info)
+    monkeypatch.setattr(build_release, 'release_entries', entries)
+    data = build_release.internal_card_users(internal_folder(tmp_path))
+    generic = build_release.build_release(tmp_path/'dist', tmp_path/'cache')
+    internal = build_release.build_release(tmp_path/'dist', tmp_path/'cache', data)
+    assert generic['build_id'] == BUILD['build_id'] and 'edition' not in generic
+    assert internal['build_id'] != generic['build_id'] and internal['edition'] == 'internal'
+    assert verify_release(tmp_path/'dist'/'releases'/internal['build_id']) == internal
+    import zipfile
+    with zipfile.ZipFile(tmp_path/'dist'/'releases'/internal['build_id']/'goco_invoice_collector.zip') as archive:
+        assert archive.read('Rechnungsabruf/Konfiguration/card_users.json') == data
+    with zipfile.ZipFile(tmp_path/'dist'/'releases'/generic['build_id']/'goco_invoice_collector.zip') as archive:
+        assert 'Rechnungsabruf/Konfiguration/card_users.json' not in archive.namelist()
+
+
+def test_real_entries_add_card_users_only_for_internal_builds():
+    import inspect
+    source = inspect.getsource(build_release.release_entries)
+    assert "Konfiguration/card_users.json'] = Entry(build['card_users'])" in source
+    assert "if build.get('card_users')" in source

@@ -57,7 +57,7 @@ def test_month_end_boundary_is_quiet_but_kept(config_file):
         assert app.query_one('#recovery', Button).has_class('hidden')
         review = app.query_one('#review-table', DataTable)
         assert not any(str(key.value).startswith('gap|') for key in review.rows)
-        notes = str(app.query_one('#overview-notes', Static).render())
+        notes = '\n'.join(app.coverage_notes())  # shown on demand via ⓘ Details
         assert '31.10.2026 gehört zur nächsten Abrechnung' in notes
         assert 'vollständig bis auf die Abrechnungsgrenze' in notes
     run(config_file, data, check)
@@ -74,5 +74,5 @@ def test_missing_statement_still_warns(config_file):
         assert not app.query_one('#recovery', Button).has_class('hidden')
         review = app.query_one('#review-table', DataTable)
         assert sum(str(key.value).startswith('gap|') for key in review.rows) == 1
-        assert 'unvollständig' in str(app.query_one('#overview-notes', Static).render())
+        assert 'unvollständig' in '\n'.join(app.coverage_notes())
     run(config_file, data, check)

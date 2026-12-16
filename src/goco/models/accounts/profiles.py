@@ -110,7 +110,23 @@ def prepare_profile(template, directory=None):
             if not isinstance(client.get('installed'), dict):
                 raise ValueError('OAuth-Datei muss zu einer Desktop-App gehören.')
             atomic_json(target_client, client)
+        install_card_users(template.parent, root)
     return path
+
+
+def install_card_users(package_dir, root):
+    """First start of an internal build: copy its card_users.json unless the profile has one.
+
+    An existing local file always wins, so updates never overwrite it.
+    """
+    from goco.models import card_users
+    source = Path(package_dir) / card_users.FILENAME
+    target = Path(root) / card_users.FILENAME
+    if not source.is_file() or target.exists():
+        return False
+    card_users.load(source)  # a damaged packaged file is not installed
+    atomic_json(target, _raw(source))
+    return True
 
 def add_mailbox(path, address):
     path = Path(path)

@@ -5,6 +5,10 @@ VL) to their Gmail address and the Drive folder that holds their card statements
 the file nothing is filtered (earlier behaviour). With the file, an address that is missing,
 a placeholder, unknown or matching more than one person identifies nobody, and no person's
 payments are shown.
+
+An entry may list several folders and cards (e.g. Admin with both cards):
+"statement_folder": [...], "card_last4": [...], paired by position. Each pair must agree
+with the personal single-card entries.
 """
 import json
 from dataclasses import dataclass, replace
@@ -24,6 +28,15 @@ class CardUser:
     statement_folder: str
     card: str | None = None  # last four digits; from the file or from the person's Drive statements
     problem: str = ''         # set only on NOBODY: why no person was identified
+    more: tuple = ()          # further (folder, card) pairs of a multi-card entry such as Admin
+
+    @property
+    def folders(self):
+        return tuple(f for f in (self.statement_folder, *(f for f, _ in self.more)) if f)
+
+    @property
+    def cards(self):
+        return tuple(c for c in (self.card, *(c for _, c in self.more)) if c)
 
 
 def normalize_email(value):
@@ -49,21 +62,47 @@ def load(path):
         return None
     try:
         data = json.loads(path.read_text(encoding='utf-8-sig'))
-        users = []
-        for name, entry in data.items():
-            card = str(entry.get('card_last4') or '').strip() or None
-            if not (isinstance(entry, dict) and str(entry.get('statement_folder') or '').strip()) \
-                    or (card is not None and not (card.isdigit() and len(card) == 4)):
-                raise ValueError
-            users.append(CardUser(str(name), normalize_email(entry.get('email')),
-                                  str(entry['statement_folder']).strip(), card))
+        users = [_entry(str(name), entry) for name, entry in data.items()]
     except (OSError, ValueError, AttributeError, TypeError):
         raise CardUserError('card_users_invalid') from None
-    folders = [normalize_folder(u.statement_folder) for u in users]
-    cards = [u.card for u in users if u.card]
+    personal = [u for u in users if not u.more]
+    folders = [normalize_folder(u.statement_folder) for u in personal]
+    cards = [u.card for u in personal if u.card]
     if not users or len(set(folders)) != len(folders) or len(set(cards)) != len(cards):
         raise CardUserError('card_users_ambiguous')
+    # A multi-card entry may only name folder/card pairs that agree with the personal entries.
+    folder_card = {normalize_folder(u.statement_folder): u.card for u in personal}
+    card_folder = {u.card: normalize_folder(u.statement_folder) for u in personal if u.card}
+    for user in users:
+        if not user.more:
+            continue
+        pairs = [(normalize_folder(f), c) for f, c in zip(user.folders, user.cards)]
+        if len(set(pairs)) != len(pairs) or len({c for _, c in pairs}) != len(pairs):
+            raise CardUserError('card_users_ambiguous')
+        for folder, card in pairs:
+            if folder_card.get(folder) not in (None, card) or card_folder.get(card, folder) != folder:
+                raise CardUserError('card_users_ambiguous')
     return users
+
+
+def _entry(name, entry):
+    if not isinstance(entry, dict):
+        raise ValueError
+    folder, card = entry.get('statement_folder'), entry.get('card_last4')
+    if isinstance(folder, list):
+        # Several cards: every folder needs its card, paired by position.
+        folders = [str(f or '').strip() for f in folder]
+        cards = [str(c or '').strip() for c in card] if isinstance(card, list) else []
+        if not folders or len(cards) != len(folders) or not all(folders) \
+                or not all(c.isdigit() and len(c) == 4 for c in cards):
+            raise ValueError
+        return CardUser(name, normalize_email(entry.get('email')), folders[0], cards[0],
+                        more=tuple(zip(folders[1:], cards[1:])))
+    card = str(card or '').strip() or None
+    if not str(folder or '').strip() or isinstance(card, list) \
+            or (card is not None and not (card.isdigit() and len(card) == 4)):
+        raise ValueError
+    return CardUser(name, normalize_email(entry.get('email')), str(folder).strip(), card)
 
 
 def identify(users, emails):
@@ -88,7 +127,7 @@ def with_card(user, users, folder_cards):
     A card named in the file wins. Otherwise the person's folder must hold statements of
     exactly one card that is not the other person's.
     """
-    if user.card:
+    if user.card or user.more:
         return user
     cards = set()
     for folder, found in folder_cards.items():
@@ -96,17 +135,27 @@ def with_card(user, users, folder_cards):
             cards |= set(found)
     if len(cards) > 1:
         raise CardUserError('card_user_card_ambiguous')
-    if cards and next(iter(cards)) in {u.card for u in users if u.name != user.name}:
+    if cards and next(iter(cards)) in {u.card for u in users if u.name != user.name and not u.more}:
         raise CardUserError('card_users_ambiguous')
     return replace(user, card=next(iter(cards), None))
 
 
 def owns_folder(user, folder):
-    return bool(user.statement_folder) and normalize_folder(folder) == normalize_folder(user.statement_folder)
+    return normalize_folder(folder) in {normalize_folder(f) for f in user.folders}
 
 
 def owns_card(user, card):
-    return user.card is not None and card == user.card
+    return card is not None and card in user.cards
+
+
+def card_owners(config_path, user):
+    """Card -> name of the personal entry that owns it, for the cards this user may see."""
+    try:
+        users = load(path_for(config_path)) or []
+    except CardUserError:
+        users = []
+    names = {u.card: u.name for u in users if not u.more and u.card}
+    return {card: names.get(card, '') for card in (user.cards if user else ())}
 
 
 # Identifies nobody: no statement folder and no card match, receipts stay usable.

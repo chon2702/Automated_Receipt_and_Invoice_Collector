@@ -77,7 +77,9 @@ class Workflows:
                                   text, self.assignments.load(), progress, complete_vendors, self.card_user)
         if self.card_user is not None:
             overview.user = self.card_user.name
-            overview.user_problem = self.user_problem or ('' if self.card_user.card else 'card_user_no_statements')
+            overview.user_problem = self.user_problem or ('' if self.card_user.cards else 'card_user_no_statements')
+            from goco.models.card_users import card_owners
+            overview.card_owners = card_owners(self.config_path, self.card_user)
         return overview
 
     def collect(self, period, progress=lambda message: None):

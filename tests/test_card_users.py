@@ -443,3 +443,155 @@ def test_template_is_a_release_input():
         sys.path.insert(0, packaging)
     from release_common import is_source_input
     assert is_source_input('config/card_users.example.json')
+
+
+# Admin: one entry with both cards; VA and VL keep one card each.
+
+ADMIN = 'admin.person@example.test'
+
+
+def admin_file(config_file, folders=('Kreditkarte LBBW VL -5384', 'Kreditkarte LBBW VA'), cards=('5384', '8292'),
+               email=ADMIN):
+    path = users_file(config_file, VA=dict(card_last4='8292'), VL=dict(card_last4='5384'))
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['Admin'] = {'email': email, 'statement_folder': list(folders), 'card_last4': list(cards)}
+    path.write_text(json.dumps(data), encoding='utf-8')
+    return path
+
+
+def test_admin_entry_with_both_cards(config_file):
+    users = card_users.load(admin_file(config_file))
+    admin = card_users.identify(users, [' Admin.Person@Example.test '])
+    assert admin.name == 'Admin' and set(admin.cards) == {'5384', '8292'}
+    assert card_users.owns_folder(admin, 'Kreditkarte LBBW VA') and card_users.owns_folder(admin, 'kreditkarte lbbw vl -5384')
+    assert card_users.owns_card(admin, '8292') and card_users.owns_card(admin, '5384')
+    va = card_users.identify(users, [VA])
+    assert va.cards == ('8292',) and not card_users.owns_card(va, '5384')
+    assert not card_users.owns_folder(va, 'Kreditkarte LBBW VL -5384')
+    assert card_users.card_owners(card_users.path_for(config_file).parent / 'config.json', admin) == {
+        '5384': 'VL', '8292': 'VA'}
+
+
+@pytest.mark.parametrize('folders,cards,reason', [
+    (('Kreditkarte LBBW VL -5384', 'Kreditkarte LBBW VA'), ('8292', '5384'), 'card_users_ambiguous'),  # swapped pair
+    (('Kreditkarte LBBW VA',), ('8292', '5384'), 'card_users_invalid'),  # lists of different length
+    (('Kreditkarte LBBW VA', 'Kreditkarte LBBW VA'), ('8292', '8292'), 'card_users_ambiguous'),
+    (('Kreditkarte LBBW VA', 'Kreditkarte LBBW VL -5384'), ('8292', '53x4'), 'card_users_invalid')])
+def test_admin_mapping_must_match_the_personal_entries(config_file, folders, cards, reason):
+    with pytest.raises(CardUserError, match=reason):
+        card_users.load(admin_file(config_file, folders, cards))
+
+
+def test_unknown_or_shared_address_never_becomes_admin(config_file):
+    users = card_users.load(admin_file(config_file))
+    with pytest.raises(CardUserError, match='card_user_unknown'):
+        card_users.identify(users, ['admin.person@example.test.evil', 'admin@example.test'])
+    with pytest.raises(CardUserError, match='card_users_ambiguous'):
+        card_users.identify(card_users.load(admin_file(config_file, email=VA)), [VA])
+
+
+def test_admin_sees_both_cards_and_people_stay_separate(config_file, monkeypatch, tmp_path):
+    two_cards(monkeypatch, tmp_path)
+    admin_file(config_file)
+    admin = Workflows(config_file, signed_in_email=ADMIN).overview('2026-09')
+    assert admin.user == 'Admin' and not admin.user_problem
+    assert [(p.card, p.amount) for p in admin.payments] == [('5384', Decimal('-7.00'))]
+    october = Workflows(config_file, signed_in_email=ADMIN).overview('2026-10')
+    assert {p.card for p in october.payments} == {'8292'} and len(october.payments) == 2
+    assert october.card_owners == {'5384': 'VL', '8292': 'VA'}
+    # Coverage of both cards: VA only the month-end boundary, VL's October statement missing.
+    assert {(g.card, g.boundary) for g in october.gaps} == {('8292', True), ('5384', False)}
+    assert [g.card for g in october.open_gaps] == ['5384']
+    va = Workflows(config_file, signed_in_email=VA).overview('2026-10')
+    assert {p.card for p in va.payments} == {'8292'} and va.open_gaps == [] and va.card_owners == {'8292': 'VA'}
+    assert Workflows(config_file, signed_in_email=VL).overview('2026-09').card_owners == {'5384': 'VL'}
+
+
+def test_admin_drive_discovery_takes_both_folders(config_file, monkeypatch):
+    monkeypatch.setattr(bank, 'parse_statement', fake_parse)
+    workflows = drive_config(config_file)
+    mailbox = workflows.config.mailboxes[0]['id']
+    admin = card_users.load(admin_file(config_file))[-1]
+    client = FakeDrive(drive_files())
+    collector = DriveCollector(workflows.config, workflows.store, mailbox, client=client, card_user=admin)
+    collector.collect(statements_only=True)
+    assert sorted(client.downloads) == ['va-oct', 'va-wrong', 'vl-oct']
+    status = {s['file_id']: s['status'] for s in collector.statements}
+    # A statement of the VL card inside the VA folder is a mismatch, even for Admin.
+    assert status['va-oct'] == 'valid' and status['vl-oct'] == 'valid'
+    assert {k.card for k in bank.kept_statements(workflows.store.root / STATEMENT_FOLDER)} == {'8292', '5384'}
+
+
+def test_admin_card_filter_in_the_payment_view(config_file, monkeypatch, tmp_path):
+    import asyncio
+    from textual.widgets import Label, Select
+    from goco.view.tui import GocoApp
+    two_cards(monkeypatch, tmp_path)
+    admin_file(config_file)
+
+    def run(email, period, check, size=(120, 40)):
+        async def scenario():
+            app = GocoApp(config_file, period, workflows=Workflows(config_file, signed_in_email=email))
+            async with app.run_test(size=size) as pilot:
+                for _ in range(100):
+                    await pilot.pause(0.05)
+                    if app.overview is not None and not app.busy:
+                        break
+                await pilot.pause(0.1)
+                await check(app, pilot)
+        asyncio.run(scenario())
+
+    async def admin(app, pilot):
+        select = app.query_one('#card-filter', Select)
+        assert not select.has_class('hidden') and app.sub_title.endswith('Angemeldet als Admin')
+        assert [str(o[0]) for o in select._options][-2:] == ['VA …8292', 'VL …5384']
+        assert len(list(app.visible_payments())) == 2
+        select.value = '5384'
+        await pilot.pause(0.1)
+        assert list(app.visible_payments()) == []
+        assert str(app.query_one('#counts', Label).render()).startswith('0 Zahlungen')
+        select.value = '8292'
+        await pilot.pause(0.1)
+        assert {p.card for p in app.visible_payments()} == {'8292'}
+        assert str(app.query_one('#counts', Label).render()).startswith('2 Zahlungen')
+        select.value = 'all'
+        await pilot.pause(0.1)
+        assert len(list(app.visible_payments())) == 2
+    run(ADMIN, '2026-10', admin)
+
+    async def narrow(app, pilot):  # 80 x 24: card selector and the full collect button still fit
+        assert not app.query_one('#card-filter', Select).has_class('hidden')
+        button = app.query_one('#collect-payments')
+        assert button.region.width >= len('Belege abrufen') + 4 and button.region.right <= 80
+    run(ADMIN, '2026-10', narrow, (80, 24))
+
+    async def va(app, pilot):
+        assert app.query_one('#card-filter', Select).has_class('hidden')  # one card: no selector
+        assert app.sub_title.endswith('Angemeldet als VA')
+    run(VA, '2026-10', va)
+
+
+def test_admin_assignments_keep_the_cross_card_conflict_protection(config_file, monkeypatch):
+    from goco.controller.payments import FOUND
+    document = conflict_setup(config_file, monkeypatch)
+    admin_file(config_file)
+    flow = Workflows(config_file, signed_in_email=ADMIN)
+    admin = flow.overview('2026-10')
+    by_card = {p.card: p for p in admin.payments}
+    assert set(by_card) == {'8292', '5384'}  # both cards' payments
+    # The invoice matches VL's payment; Admin does not get it a second time on VA's payment.
+    assert by_card['5384'].status == FOUND and by_card['8292'].invoice is None
+    with pytest.raises(ValueError, match='document_already_assigned'):
+        flow.assign(by_card['8292'], document)
+    # Without the automatic match (no amount in the PDF text) Admin can assign it manually to VA's payment.
+    monkeypatch.setattr('goco.controller.tui_workflows.extract_pdf_text', lambda content: '')
+    flow = Workflows(config_file, signed_in_email=ADMIN)  # fresh: no cached PDF text
+    admin = flow.overview('2026-10')
+    by_card = {p.card: p for p in admin.payments}
+    flow.assign(by_card['8292'], document)
+    assert {p.card: p.status for p in flow.overview('2026-10').payments}['8292'] == FOUND
+    # VA sees the same assignment; VL can no longer claim it.
+    assert Workflows(config_file, signed_in_email=VA).overview('2026-10').payments[0].status == FOUND
+    vl_flow = Workflows(config_file, signed_in_email=VL)
+    with pytest.raises(ValueError, match='document_already_assigned'):
+        vl_flow.assign(vl_flow.overview('2026-10').payments[0], document)

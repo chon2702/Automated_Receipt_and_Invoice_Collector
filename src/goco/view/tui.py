@@ -9,6 +9,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from rich.text import Text
+
+from goco.view.branding import CORAL, small_logo_text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -366,7 +368,14 @@ class GocoApp(App):
     .title { text-style: bold; color: $primary; margin-bottom: 1; }
     .section { text-style: bold; margin-top: 1; }
     .muted { color: $foreground 80%; }
-    ContentTabs { height: 2; }
+    #app-header { height: 9; background: $panel; }
+    #header-logo { width: 17; height: 9; }
+    #header-title { width: 1fr; height: 9; padding: 0 2; content-align: left middle; }
+    #header-user { width: auto; height: 9; padding: 0 2; content-align: right middle; text-align: right; }
+    #app-header.narrow { height: 1; }
+    #app-header.narrow #header-logo { display: none; }
+    #app-header.narrow #header-title, #app-header.narrow #header-user { height: 1; }
+    ContentTabs { height: 1; }
     Tab { color: $foreground 70%; padding: 0 2; }
     Tab:hover { color: $foreground; }
     Tab.-active, ContentTabs:focus Tab.-active { color: $background; background: $primary; text-style: bold; }
@@ -391,17 +400,16 @@ class GocoApp(App):
     #recovery { height: 3; }
     #facts Label, #dialog Label { height: auto; width: 100%; }
     #facts { grid-columns: 19 1fr; }
-    #filters Input { width: 1fr; min-width: 16; }
+    #filters Input { width: 1fr; min-width: 10; }
     #filters Select { width: 26; min-width: 15; margin-left: 1; }
-    #counts { height: auto; max-height: 2; margin: 0 2; color: $foreground 80%; }
+    #filters #card-filter { width: 20; min-width: 20; }
+    #counts { width: 1fr; height: auto; max-height: 2; margin: 0 2; color: $foreground 80%; }
     #notice { height: auto; margin: 0 1; padding: 0 1; background: $warning 15%; border-left: thick $warning; }
     #notice.hidden { display: none; }
     DataTable { height: 1fr; margin: 0 1; }
-    #loading { margin: 2 4; height: auto; }
+    #loading { margin: 1 2; height: auto; }
     .card { border: round $panel; padding: 0 1; margin: 1 0 0 0; height: auto; }
     .card .big { text-style: bold; }
-    #summary { height: auto; }
-    #summary > .card { width: 1fr; }
     ModalScreen { align: center middle; background: $background 70%; }
     #dialog { width: 94%; max-width: 90; height: auto; max-height: 90%; padding: 1 2; border: thick $warning; background: $surface; }
     #detail { width: 96%; max-width: 110; height: auto; max-height: 90%; padding: 1 2; border: thick $primary; background: $surface; }
@@ -426,7 +434,10 @@ class GocoApp(App):
 
     def compose(self) -> ComposeResult:
         from datetime import date
-        yield Header(show_clock=False)
+        with Horizontal(id='app-header'):
+            yield Static(small_logo_text(), id='header-logo')
+            yield Static(self.header_title(), id='header-title')
+            yield Static('', id='header-user')
         year = int(self.period[:4])
         period_bar = Horizontal(
             Select([(str(y), y) for y in range(min(year, date.today().year - 10), max(year, date.today().year) + 1)],
@@ -434,25 +445,21 @@ class GocoApp(App):
             Select([(name, n) for n, name in enumerate(MONTHS, 1)] + [('Ganzes Jahr', 0)],
                    value=int(self.period[5:]) if len(self.period) == 7 else 0, allow_blank=False, id='period-month'),
             Static('Bereit', id='operation'),
-            Button('ⓘ Suchzeitraum', id='scope-info'),
+            Button('ⓘ Details', id='scope-info'),
             id='period-bar')
         with NavContent(initial='payments', id='tabs', between=period_bar):
-            with TabPane('Übersicht', id='overview'):
-                with VerticalScroll():
-                    with Vertical(id='loading'):
-                        yield Label('Zahlungen und Rechnungen werden geladen …', id='loading-text')
-                        yield ProgressBar(id='progress', show_eta=False)
-                    with Horizontal(id='summary'):
-                        pass
-                    with Horizontal(classes='actions'):
-                        yield Button('Belege abrufen', id='collect', variant='primary')
-                    yield Static(id='overview-notes')
             with TabPane('Zahlungen', id='payments'):
+                with Vertical(id='loading'):
+                    yield Label('Zahlungen und Rechnungen werden geladen …', id='loading-text')
+                    yield ProgressBar(id='progress', show_eta=False)
                 yield Static(id='notice', classes='hidden')
                 with Horizontal(id='filters'):
                     yield Input(placeholder='Suchen …', id='search')
                     yield Select([(s, s) for s in (FOUND, MISSING, REVIEW, UNASSIGNED, 'Gutschrift / Ausgleich')],
                                  prompt='Status', id='status')
+                    # only for a person with several cards (Admin); VA and VL see their own card only
+                    yield Select([('Alle Karten', 'all')], value='all', allow_blank=False, id='card-filter',
+                                 classes='hidden')
                     yield Button('Belege abrufen', id='collect-payments', variant='primary')
                 yield Label('', id='counts')
                 yield DataTable(id='table', cursor_type='row', zebra_stripes=True)
@@ -532,8 +539,8 @@ class GocoApp(App):
         self.overview = overview
         self.update_title()
         self.screen_stack[0].query_one('#loading').display = False
+        self.fill_card_filter()
         self.refresh_table()
-        self.fill_overview()
         self.fill_invoices()
         self.fill_review()
         notice = self.screen_stack[0].query_one('#notice', Static)
@@ -553,11 +560,26 @@ class GocoApp(App):
             notice.add_class('hidden')
         self.screen_stack[0].query_one('#recovery', Button).set_class(not bool(overview.open_gaps), 'hidden')
 
+    def fill_card_filter(self):
+        owners = getattr(self.overview, 'card_owners', {}) or {}
+        select = self.screen_stack[0].query_one('#card-filter', Select)
+        chosen = select.value
+        cards = sorted(owners, key=lambda card: (owners[card], card))
+        select.set_options([('Alle Karten', 'all')]
+                           + [((f'{owners[c]} …{c}' if owners[c] else f'Karte …{c}'), c) for c in cards])
+        select.value = chosen if chosen in cards else 'all'
+        select.set_class(len(cards) < 2, 'hidden')
+
     def visible_payments(self):
         search = self.screen_stack[0].query_one('#search', Input).value.strip().lower()
         status_select = self.screen_stack[0].query_one('#status', Select)
         status = None if status_select.is_blank() else status_select.value
+        card_select = self.screen_stack[0].query_one('#card-filter', Select)
+        card = None if card_select.has_class('hidden') or card_select.value in (None, 'all', Select.BLANK) \
+            else card_select.value
         for p in self.overview.payments:
+            if card and p.card != card:
+                continue
             if search and search not in (p.merchant + ' ' + p.provider + ' ' + p.merchant_label).lower():
                 continue
             if status:
@@ -584,18 +606,12 @@ class GocoApp(App):
             f'{count(UNASSIGNED)} nicht zugeordnet · {count(MISSING)} fehlt'
             + (f' · {other} Gutschriften/Ausgleiche' if other else ''))
 
-    def fill_overview(self):
+    def coverage_notes(self):
+        """Period and card coverage details, shown on demand (ⓘ Details)."""
         o = self.overview
-        pay = [p for p in o.payments if p.kind == PAYMENT]
-        summary = self.screen_stack[0].query_one('#summary', Horizontal)
-        summary.remove_children()
-        for title, value, color in [('Zahlungen', len(pay), 'primary'),
-                                    ('Rechnung gefunden', sum(p.status == FOUND for p in pay), 'success'),
-                                    ('Zu prüfen', sum(p.status == REVIEW for p in pay), 'warning'),
-                                    ('Nicht zugeordnet', sum(p.status == UNASSIGNED for p in pay), 'foreground'),
-                                    ('Rechnung fehlt', sum(p.status == MISSING for p in pay), 'error')]:
-            summary.mount(Static(f'[b]{value}[/b]\n{title}', classes='card'))
-        notes = [f'Zeitraum: {period_label(o.period)} ({day(o.start)} – {day(o.end)})',
+        if o is None:
+            return []
+        return [f'Zeitraum: {period_label(o.period)} ({day(o.start)} – {day(o.end)})',
                  f'Karten: {", ".join(o.cards.values())}',
                  f'Belege im Suchzeitraum: {len(o.invoices)}',
                  'Kartenabgleich: ' + ('keine Abrechnungen vorhanden' if not o.cards else
@@ -607,7 +623,6 @@ class GocoApp(App):
                  f'{sum(p.kind == CREDIT for p in o.payments)} Gutschriften · '
                  f'{sum(p.kind == SETTLEMENT for p in o.payments)} Kartenausgleiche · '
                  f'{sum(bool(p.fee) for p in o.payments)} Zahlungen mit separatem Auslandsentgelt']
-        self.screen_stack[0].query_one('#overview-notes', Static).update('\n'.join(notes))
 
     def fill_invoices(self):
         table = self.screen_stack[0].query_one('#invoice-table', DataTable)
@@ -667,7 +682,7 @@ class GocoApp(App):
             self.pending_period = False
             self.call_later(self.change_period)
         self.screen_stack[0].query_one('#operation', Static).update(message)
-        for selector in ('#collect', '#collect-payments', '#reconcile', '#do-export', '#recovery'):
+        for selector in ('#collect-payments', '#reconcile', '#do-export', '#recovery'):
             self.screen_stack[0].query_one(selector, Button).disabled = busy
 
     def operation_error(self, error):
@@ -748,6 +763,26 @@ class GocoApp(App):
     def update_title(self):
         user = self.overview.user if self.overview else ''
         self.sub_title = period_label(self.period) + (f' · Angemeldet als {user}' if user else '')
+        header = self.screen_stack[0].query_one('#app-header')
+        narrow = header.has_class('narrow')
+        who = Text(f'Angemeldet als {user}' if user else '', style=f'bold {CORAL}' if user else '')
+        if narrow:
+            text = who
+        else:
+            text = Text.assemble(who, '\n' if user else '', (period_label(self.period), 'dim'))
+        self.screen_stack[0].query_one('#header-user', Static).update(text)
+        self.screen_stack[0].query_one('#header-title', Static).update(self.header_title(narrow))
+
+    @staticmethod
+    def header_title(narrow=False):
+        return Text.assemble(('goconut', f'bold {CORAL}'), ' ' if narrow else '\n', ('Invoice Collector', 'bold'))
+
+    def on_resize(self, event):
+        # Below 72 columns the header keeps one line without the logo; the payment table needs the rows.
+        header = self.screen_stack[0].query('#app-header')
+        if header:
+            header.first().set_class(event.size.width < 72, 'narrow')
+            self.update_title()
 
     def scope_text(self):
         from goco.controller.collect_period import period_months
@@ -759,7 +794,7 @@ class GocoApp(App):
 
     @on(Button.Pressed, '#scope-info')
     def scope_info(self):
-        self.notify(self.scope_text(), title='Suchzeitraum', timeout=12)
+        self.notify('\n'.join([self.scope_text(), *self.coverage_notes()]), title='Details', timeout=15)
 
 
     @on(Button.Pressed, '#pick-storage')
@@ -788,7 +823,6 @@ class GocoApp(App):
     def collection_progress(self, message):
         self.screen_stack[0].query_one('#operation', Static).update(message)
 
-    @on(Button.Pressed, '#collect')
     @on(Button.Pressed, '#collect-payments')
     def collect(self):
         if self.workflows:
@@ -886,6 +920,7 @@ class GocoApp(App):
 
     @on(Input.Changed, '#search')
     @on(Select.Changed, '#status')
+    @on(Select.Changed, '#card-filter')
     def filters_changed(self):
         if self.overview:
             self.refresh_table()

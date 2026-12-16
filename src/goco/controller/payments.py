@@ -87,6 +87,7 @@ class PeriodOverview:
     collection_complete: bool = False
     user: str = ''           # person identified by the Gmail address, if card_users.json exists
     user_problem: str = ''   # why nobody's card is shown
+    card_owners: dict = field(default_factory=dict)  # card -> person (VA, VL) for the cards shown
 
     @property
     def open_gaps(self):
@@ -133,8 +134,8 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
     services = service_labels()
     labels = card_labels(config)
     kept = bank.kept_statements(store.root / STATEMENT_FOLDER)
-    own_card = None if card_user is None else (card_user.card or '')
-    mine = lambda card: own_card is None or (bool(own_card) and card == own_card)
+    own_cards = None if card_user is None else set(card_user.cards)
+    mine = lambda card: own_cards is None or card in own_cards
     # Coverage only for the person's card; invoices are assigned over every kept card so that an
     # invoice matched to the other person's payment is never assigned to this person's as well.
     expected = bank.expected_cards([item for item in kept if mine(item.card)], start, end)

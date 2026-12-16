@@ -1,4 +1,4 @@
-"""Step 3: navigation at the top, period bar below it, actions inside their views."""
+"""Navigation at the top (Zahlungen first, no Übersicht), period bar below it, actions inside their views."""
 import asyncio
 
 import pytest
@@ -8,7 +8,7 @@ from textual.widgets._tabbed_content import ContentTabs
 from goco.view.tui import GocoApp
 from test_tui import sample_overview
 
-VIEWS = ['overview', 'payments', 'invoices', 'review', 'export', 'settings']
+VIEWS = ['payments', 'invoices', 'review', 'export', 'settings']
 
 
 def run(config_file, size, check, loader=None):
@@ -34,15 +34,22 @@ def test_navigation_order_position_and_no_toolbar(config_file, size):
     async def check(app, pilot, calls):
         tabs = app.query_one(ContentTabs)
         assert [str(tab.label) for tab in tabs.query('Tab')] == [
-            'Übersicht', 'Zahlungen', 'Rechnungen', 'Prüffälle', 'Export', 'Einstellungen']
-        assert tabs.region.y == 1  # directly below the one-line header
+            'Zahlungen', 'Rechnungen', 'Prüffälle', 'Export', 'Einstellungen']
+        assert app.query_one('#tabs', TabbedContent).active == 'payments'  # start view
+        assert tabs.region.y == 9  # directly below the header: logo with a petrol row above and below
+        assert app.query_one('#header-logo').region.height == 9
+        assert 'Angemeldet als VA' in str(app.query_one('#header-user').render())
+        assert app.query_one('#header-user').region.right == size[0]  # user in the upper right corner
         bar = app.query_one('#period-bar')
         assert bar.region.y == tabs.region.y + tabs.region.height  # period directly below navigation
-        for removed in ('#actions', '#show-period', '#export-now', '#card'):
+        for removed in ('#actions', '#show-period', '#export-now', '#card', '#overview', '#collect', '#summary'):
             assert not app.query(removed)
+        assert len(app.query('Button').filter('#collect-payments')) == 1 and len([
+            b for b in app.query(Button) if b.label.plain == 'Belege abrufen']) == 1  # exactly one collect action
+        assert not app.query_one('#card-filter').display or app.query_one('#card-filter').has_class('hidden')
         table = app.query_one('#table', DataTable)
-        # header 1, navigation 2, period 3, coverage notice 2, filters 3, counts 1, footer 1
-        assert table.region.height >= size[1] - 14  # header, navigation, period, notice, filters, counts (1-2 lines), footer; the payment table gets the rest of the screen
+        # header 3, navigation 1, period 3, coverage notice 2, filters 3, counts 1-2, footer 1
+        assert table.region.height >= size[1] - 21  # the payment table gets the rest of the screen
         assert app.sub_title == 'Oktober 2026 · Angemeldet als VA'
         for view in VIEWS:
             app.query_one('#tabs', TabbedContent).active = view
@@ -79,7 +86,7 @@ def test_period_change_refreshes_without_collection(config_file):
 
 def test_context_actions_live_in_their_views(config_file):
     async def check(app, pilot, calls):
-        where = {'#collect': 'overview', '#collect-payments': 'payments', '#search': 'payments',
+        where = {'#collect-payments': 'payments', '#search': 'payments', '#card-filter': 'payments',
                  '#status': 'payments', '#open-invoice': 'invoices', '#open-archive': 'invoices',
                  '#recovery': 'review', '#reconcile': 'review', '#do-export': 'export', '#pick-export': 'export',
                  '#pick-storage': 'settings'}
@@ -89,12 +96,11 @@ def test_context_actions_live_in_their_views(config_file):
         # The sample has a real gap: recovery is offered in Prüffälle, notice in Zahlungen.
         assert not app.query_one('#recovery', Button).has_class('hidden')
         assert not app.query_one('#notice').has_class('hidden')
-        assert app.query_one('#collect', Button).label.plain == 'Belege abrufen'
         assert app.query_one('#collect-payments', Button).label.plain == 'Belege abrufen'
     run(config_file, (120, 40), check)
 
 
-def test_collect_buttons_start_collection_and_refresh(config_file):
+def test_collect_button_starts_collection_and_refreshes(config_file):
     async def check(app, pilot, calls):
         started = []
 
@@ -108,10 +114,8 @@ def test_collect_buttons_start_collection_and_refresh(config_file):
                 return sample_overview()
         app.workflows = Flows()
         before = len(calls)
-        for button in ('#collect-payments', '#collect'):
-            app.query_one('#tabs', TabbedContent).active = 'payments' if button == '#collect-payments' else 'overview'
-            await pilot.pause(0.05)
-            app.query_one(button, Button).press()
+        for _ in range(2):
+            app.query_one('#collect-payments', Button).press()
             await pilot.pause(0.1)
             await app.workers.wait_for_complete()
             await pilot.pause(0.05)
@@ -124,5 +128,6 @@ def test_scope_details_on_demand(config_file):
     async def check(app, pilot, calls):
         app.query_one('#scope-info', Button).press()
         await pilot.pause(0.1)
-        assert any('Belegsuche: 2026-09 bis 2026-11' in str(n.message) for n in app._notifications)
+        assert any('Belegsuche: 2026-09 bis 2026-11' in str(n.message) and 'Kartenabgleich:' in str(n.message)
+                   for n in app._notifications)  # search window and coverage details on demand
     run(config_file, (120, 40), check)

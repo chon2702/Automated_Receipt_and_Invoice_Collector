@@ -187,3 +187,38 @@ def test_scope_update_removes_old_generated_extras_but_preserves_files_and_custo
     before=saved.read_bytes()
     prepare_profile(template, root)
     assert saved.read_bytes()==before
+
+
+def internal_users(email='va.person@example.test'):
+    return {'VA': {'email': email, 'statement_folder': 'Kreditkarte LBBW VA', 'card_last4': '8292'},
+            'VL': {'email': 'vl.person@example.test', 'statement_folder': 'Kreditkarte LBBW VL -5384',
+                   'card_last4': '5384'},
+            'Admin': {'email': 'admin.person@example.test',
+                      'statement_folder': ['Kreditkarte LBBW VL -5384', 'Kreditkarte LBBW VA'],
+                      'card_last4': ['5384', '8292']}}
+
+
+def test_internal_card_users_installed_on_first_start_and_kept_on_update(profile):
+    template, root = profile
+    packaged = template.parent / 'card_users.json'
+    packaged.write_text(json.dumps(internal_users()), encoding='utf-8')
+    prepare_profile(template, root)
+    local = root / 'card_users.json'
+    assert json.loads(local.read_text(encoding='utf-8')) == internal_users()
+    # The owner edits the local file; an update with a newer packaged file keeps the local one.
+    local.write_text(json.dumps(internal_users('changed.locally@example.test')), encoding='utf-8')
+    before = local.read_bytes()
+    packaged.write_text(json.dumps(internal_users('newer.package@example.test')), encoding='utf-8')
+    prepare_profile(template, root)
+    assert local.read_bytes() == before
+
+
+def test_generic_package_and_damaged_packaged_file_install_nothing(profile):
+    template, root = profile
+    prepare_profile(template, root)
+    assert not (root / 'card_users.json').exists()  # generic build: only the example ships
+    (template.parent / 'card_users.json').write_text('{"VA": {"email": "x@example.test"}}', encoding='utf-8')
+    from goco.models.card_users import CardUserError
+    with pytest.raises(CardUserError):
+        prepare_profile(template, root)
+    assert not (root / 'card_users.json').exists()

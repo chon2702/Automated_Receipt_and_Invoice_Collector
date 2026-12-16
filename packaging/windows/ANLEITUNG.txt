@@ -37,12 +37,17 @@ Python, Git oder andere Entwicklungswerkzeuge werden nicht benötigt.
 3. Unter Einstellungen Gmail und bei Bedarf Drive anmelden. Der Browser
    fragt nach dem Lesezugriff; dort das gewünschte Google-Konto wählen.
 4. „Anmeldungen prüfen“ kontrolliert die bestehenden Verbindungen.
-5. Nutzer VA oder VL einrichten (siehe unten), damit Zahlungen erscheinen.
+5. In der internen Ausgabe ist die Zuordnung VA/VL/Admin schon enthalten;
+   sonst Nutzer einrichten (siehe unten), damit Zahlungen erscheinen.
 Weitere Postfächer können unter Einstellungen hinzugefügt werden.
 
-Nutzer VA und VL einrichten
-Das Programm erkennt anhand der angemeldeten Gmail-Adresse, ob VA oder VL
-arbeitet, und zeigt nur die Zahlungen der eigenen Kreditkarte.
+Nutzer VA, VL und Admin
+Das Programm erkennt anhand der angemeldeten Gmail-Adresse, wer arbeitet.
+VA und VL sehen nur die Zahlungen der eigenen Kreditkarte. Admin sieht
+beide Karten und kann in Zahlungen nach „Alle Karten“, VA oder VL filtern.
+Die interne Ausgabe bringt die fertige card_users.json mit und legt sie beim
+ersten Start an; eine vorhandene Datei bleibt bei Updates unverändert.
+Nur ohne interne Ausgabe von Hand einrichten:
 1. Die Vorlage Konfiguration\card_users.example.json aus dem Programmordner
    nach %LOCALAPPDATA%\goco_invoice_collector kopieren (neben config.json)
    und dort in card_users.json umbenennen.
@@ -64,14 +69,14 @@ fortgeschrittene Befehl goco.cmd drive set-folder "<Link>" --account <Adresse>.
 
 
 5. Monats- und Jahresabruf
-Oben wählt man die Ansicht (Übersicht, Zahlungen, Rechnungen, Prüffälle,
-Export, Einstellungen), darunter Jahr und Monat oder „Ganzes Jahr“. Die
-Auswahl zeigt sofort die vorhandenen Daten; dabei wird nichts abgerufen.
-„Belege abrufen“ (Übersicht oder Zahlungen) startet Gmail und Drive
-gleichzeitig mit sichtbarem Fortschritt und gleicht danach neu ab.
+Oben wählt man die Ansicht (Zahlungen, Rechnungen, Prüffälle, Export,
+Einstellungen), darunter Jahr und Monat oder „Ganzes Jahr“. Die Auswahl
+zeigt sofort die vorhandenen Daten; dabei wird nichts abgerufen.
+„Belege abrufen“ in Zahlungen startet Gmail und Drive gleichzeitig mit
+sichtbarem Fortschritt und gleicht danach neu ab.
 Zur Belegzuordnung können Vor- und Folgemonat durchsucht werden.
-„ⓘ Suchzeitraum“ zeigt diesen Suchzeitraum; er ist getrennt vom Zahlungs-
-und Exportzeitraum.
+„ⓘ Details“ zeigt diesen Suchzeitraum und den Stand des Kartenabgleichs;
+der Suchzeitraum ist getrennt vom Zahlungs- und Exportzeitraum.
 Erfolgreich abgerufene Nachbarmonate werden nicht unnötig erneut gesammelt.
 Der gewählte Hauptzeitraum wird bei einem erneuten Abruf aktualisiert.
 Erkannte Belege landen im Ordner ihres Dienstes; Originale bleiben erhalten.

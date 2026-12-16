@@ -343,12 +343,12 @@ def reconcile_period(config, store, period, months, discovery=None, card_user=No
     start, end = bank.month_range(months)
     kept = bank.kept_statements(store.root / STATEMENT_FOLDER)
     if card_user is not None:  # only the identified person's card counts
-        kept = [item for item in kept if item.card is not None and item.card == card_user.card]
+        kept = [item for item in kept if item.card is not None and item.card in card_user.cards]
     expected = bank.expected_cards(kept, start, end)
     result = {'period': period, 'months': months, 'start': start, 'end': end, 'errors': [],
               'found': None, 'valid': None, 'downloaded': 0, 'unsupported': [], 'download_failed': [],
               **(discovery or {}), 'labels': card_labels(config)}
-    if card_user is not None and not card_user.card:  # mapping configured, but nobody (or no card) identified
+    if card_user is not None and not card_user.cards:  # mapping configured, but nobody (or no card) identified
         result.update(status='failed', reason=card_user.problem or 'card_user_no_statements', complete=False, gaps=[])
         return result
     relevant = [item for item in kept if item.start <= end and start <= item.end]

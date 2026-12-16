@@ -1,67 +1,123 @@
-goco invoice collector
+goco invoice collector 0.2.0 für Windows
 
-Einrichtung und erster Abruf
-1. ZIP vollständig entpacken und den Starter per Doppelklick öffnen.
-2. Beim ersten Start Ihre Gmail- oder Google-Workspace-Adresse eingeben.
-3. Den eigenen Desktop-OAuth-Client in Google Cloud erstellen und die Gmail API
-   aktivieren. Die heruntergeladene Datei als oauth-client.json im Ordner
-   Konfiguration neben config.json ablegen. Danach den Starter erneut öffnen.
-4. Monat mit Pfeiltasten und Enter wählen und Abruf starten bestätigen.
-5. Im Browser dieselbe Gmail-Adresse wählen und den Lesezugriff erlauben.
-
-Ihre Adresse wird gespeichert. Weitere Postfächer können Sie über
-E-Mail-Konten verwalten hinzufügen. Jedes Postfach wird einmal von seinem
-Inhaber über Google freigegeben. Ein Abruf durchsucht alle eingerichteten
-Postfächer für den gewählten Monat.
-
-Die Ausgabe liegt unter Dokumente/Documents > goco_invoice_collector > Belege,
-im gewählten Monatsordner, zum Beispiel 2026-10 für Oktober 2026.
-Darunter werden die PDFs nach Unternehmen und Dienst geordnet.
-Der tatsächliche Pfad wird vor jedem Abruf angezeigt. Belegordner öffnen zeigt
-die gespeicherten Dateien. Erneute Abrufe erkennen bereits gespeicherte PDFs.
-
-Die Einrichtung bleibt bei Updates im persönlichen Benutzerprofil erhalten.
-Neue Pakete in einen neuen Ordner entpacken und dort starten.
-Bitte keine lokale Konfiguration, OAuth-Datei, Anmeldung oder Belege weitergeben.
-
-Im Google-OAuth-Testmodus muss jede verwendete Adresse unter Test users
-eingetragen sein. Fehlt die OAuth-Datei, zeigt das Programm den erwarteten
-Speicherort. Eine unter Konfiguration abgelegte Datei wird beim nächsten
-Start in das persönliche Profil übernommen, wenn dort noch keine vorliegt.
-
-Der Katalog enthält 39 Dienste und zwei Firmenkonten für unklare Dienste.
-Ein Suchkonto bestätigt noch keinen erfolgreichen Portaldownload.
-Unklare Dienste werden beim erkannten Unternehmen gesammelt. Bildscans ohne
-Text benötigen noch OCR.
-
-Windows
-Starter: goco invoice.exe
-ZIP mit Rechtsklick > Alle extrahieren entpacken und einen kurzen Zielpfad wählen.
-Die Einrichtung liegt unter %LOCALAPPDATA%/goco_invoice_collector.
-Google-Anmeldungen liegen in der Windows-Anmeldeinformationsverwaltung.
-Bei einer Windows-Schutzmeldung die Herkunft des erhaltenen Pakets prüfen.
+Das Programm sammelt Rechnungs-PDFs aus Gmail und einem freigegebenen
+Google-Drive-Ordner, legt sie nach Dienst geordnet ab, gleicht sie mit
+Kreditkartenabrechnungen ab und erstellt ZIP-Dateien für Monat oder Jahr.
+Python, Git oder andere Entwicklungswerkzeuge werden nicht benötigt.
 
 
-Übersprungene Dateien
-Nach dem Ergebnis finden Sie die Liste Übersprungene Dateien und E-Mails.
-Dort stehen Dateiname, Postfach, Betreff, Absender und ein verständlicher Grund.
-Über den Gmail-Verweis können Sie die Nachricht im passenden Konto prüfen.
+1. Installation
+- ZIP mit Rechtsklick > Alle extrahieren in einen eigenen Ordner entpacken,
+  zum Beispiel C:\goco. Nicht direkt aus dem ZIP starten.
+- Starter: goco invoice.exe (Doppelklick).
+- Befehlszeile: goco.cmd im selben Ordner (siehe Abschnitt 8).
+- Das Programm ist nicht signiert. Zeigt Windows eine Schutzmeldung, die
+  Herkunft des Pakets prüfen und dann „Weitere Informationen > Trotzdem
+  ausführen“ wählen.
 
 
-Falls die Anmeldung für ein Postfach fehlschlägt, zeigt das Tool dessen Adresse
-und einen nächsten Schritt. Die anderen Postfächer werden weiter abgerufen.
-Nach der Korrektur können Sie denselben Monat erneut starten.
+2. Google einmalig vorbereiten (nicht automatisierbar)
+1. In der Google Cloud Console ein Projekt anlegen.
+2. „Gmail API“ und, für Drive, „Google Drive API“ aktivieren.
+3. OAuth-Zustimmungsbildschirm einrichten mit den Bereichen
+   gmail.readonly und drive.readonly. Für ein Google-Workspace-Konto die
+   Zielgruppe „Intern“ wählen; sonst jede verwendete Adresse unter
+   „Testnutzer“ eintragen (im Testmodus läuft die Anmeldung nach 7 Tagen ab).
+4. Einen OAuth-Client vom Typ „Desktop-App“ erstellen und die JSON-Datei
+   herunterladen.
+5. Die Datei als oauth-client.json im Ordner Konfiguration neben
+   config.json ablegen. Beim nächsten Start wird sie in das persönliche
+   Profil übernommen.
 
 
-Dauert die PDF-Auswertung länger als zehn Sekunden, wird sie für diese Datei
-beendet. Unter PDF-Auswertung zur Prüfung sehen Sie Dateiname und E-Mail-Bezug.
-Die weiteren Belege werden verarbeitet. Prüfen Sie die betreffende Datei
-manuell aus der Original-E-Mail.
+3. Erster Start
+1. goco invoice.exe starten und die eigene Gmail-Adresse eingeben.
+2. Monat oder „Ganzes Jahr“ wählen und „Abruf starten“ bestätigen.
+3. Im Browser dieselbe Adresse wählen und den Lesezugriff erlauben.
+Weitere Postfächer: im Startmenü „E-Mail-Konten verwalten“.
 
-Monatsauswahl und Weiterleitungen
-Es stehen die letzten zwölf abgeschlossenen Monate einzeln zur Auswahl.
-Nach einem Abruf führt die vorausgewählte Option Hauptmenü mit Enter zurück
-zur Monatsauswahl. Belegordner öffnen und Beenden bleiben verfügbar.
-PDF-Belege mit erkennbarem Dienstnamen oder bekanntem Dateinamensmuster werden
-auch bei Weiterleitungen gefunden, unabhängig vom Absender. Dies gilt auch
-für Konten mit zusätzlichen Absenderregeln. Unklare Zuordnungen bleiben Prüffälle.
+
+4. Google-Drive-Ordner einrichten
+Der Ordner wird von jemand anderem gepflegt und für Ihr Konto freigegeben.
+Im Programmordner eine Eingabeaufforderung öffnen (in PowerShell jeweils
+.\goco.cmd statt goco.cmd schreiben) und eingeben:
+  goco.cmd drive set-folder "https://drive.google.com/drive/folders/..."
+  goco.cmd drive login
+  goco.cmd drive check
+Gehört der Ordner einem anderen Google-Konto als das Postfach:
+  goco.cmd drive set-folder "<Ordnerlink>" --account <Drive-Adresse>
+Das Programm liest nur. Es ändert und löscht nichts in Drive und
+durchsucht nur diesen Ordner mit seinen Unterordnern.
+
+
+5. Monats- und Jahresabruf
+Im Startmenü einen Monat oder „Ganzes Jahr“ wählen. Gmail und Drive laufen
+gleichzeitig. Erkannte Belege landen im Ordner ihres Dienstes; bereits
+gespeicherte Belege werden nicht doppelt abgelegt, unveränderte Drive-
+Dateien nicht erneut geladen. Fällt eine Quelle aus, läuft die andere weiter.
+Der Zeitraum richtet sich nach E-Mail-Eingang bzw. Drive-Hochladedatum,
+nicht nach dem Rechnungsdatum.
+Befehlszeile: goco.cmd collect-period 2026-10   oder   goco.cmd collect-period 2026
+
+
+6. Kartenabgleich
+Dateien im Drive-Ordner, deren Name mit „Kreditkartenabrechnung“ beginnt,
+werden als BW-Bank/LBBW-Mastercard-Abrechnung geprüft (Kontostände müssen
+stimmen) und getrennt von den Belegen gespeichert. Nach jedem Abruf zeigt
+das Programm je Anbieter: bezahlt mit Beleg, bezahlt ohne Beleg im Zeitraum,
+Beleg ohne erkannte Zahlung, unbekannte und mehrdeutige Zahlungen.
+Der Abgleich arbeitet auf Anbieterebene. Unterschiedliche Anzahlen sind
+Prüfhinweise, kein Nachweis fehlender Rechnungen.
+Einzelne Abrechnungen prüfen: goco.cmd bank-check 2026-10 "<PDF>"
+
+
+7. Fehlende Kreditkartenabrechnung
+Fehlt für eine Karte ein Zeitraum, steht „Kreditkartenabrechnung fehlt“
+mit den letzten vier Kartenziffern und dem fehlenden Zeitraum da. Dann:
+- PDF in den Drive-Ordner legen (der nächste Abruf findet sie), oder
+- eine lokale Datei angeben, im Menü oder mit
+  goco.cmd reconcile-period 2026-10 --statement "<PDF>"
+- oder überspringen: der Abgleich bleibt als UNVOLLSTÄNDIG markiert.
+reconcile-period sammelt keine Belege neu. Ohne Abrechnung gelten Belege
+nicht als unbezahlt, sondern als „Zahlung nicht prüfbar“.
+Eine Karte wird bis etwa 6 Monate nach ihrer letzten Abrechnung erwartet.
+Das ist eine Annahme, kein Nachweis, dass eine Karte noch aktiv ist.
+
+
+8. ZIP-Export
+Nach einem Abruf „ZIP-Datei erstellen“ wählen, oder:
+  goco.cmd export-period 2026-10      (ohne neuen Abruf)
+  goco.cmd collect-period 2026-10 --zip
+Die ZIP-Datei liegt unter Belege\exports, z. B. Belege-2026-10.zip. Sie
+enthält jedes Original einmal, nach Anbieter und Dienst geordnet, aber keine
+Kreditkartenabrechnungen. LIESMICH.txt erklärt den Zeitraumbezug.
+Alle Befehle: goco.cmd --help
+
+
+9. Wo Ihre Daten liegen
+- Einstellungen, OAuth-Datei, Abrufstand: %LOCALAPPDATA%\goco_invoice_collector
+- Belege, Kartenabrechnungen, ZIP-Dateien:
+  Dokumente\goco_invoice_collector\Belege
+- Google-Anmeldungen: Windows-Anmeldeinformationsverwaltung
+Der Belegordner lässt sich in config.json (storage_root) ändern, solange
+das Programm nicht läuft. Bereits gespeicherte Belege vorher mitverschieben.
+Bitte keine Konfiguration, OAuth-Datei, Anmeldung oder Belege weitergeben.
+
+
+10. Update und Deinstallation
+Update: neues ZIP in einen neuen Ordner entpacken und dort starten, danach
+den alten Programmordner löschen. Einstellungen, Anmeldungen, Belege und
+Kartenabrechnungen bleiben erhalten, weil sie nicht im Programmordner liegen.
+Deinstallation: nur den Programmordner löschen. Ihre Belege und Einstellungen
+bleiben bewusst erhalten. Wer sie ebenfalls entfernen will, löscht die
+Ordner aus Abschnitt 9 selbst.
+
+
+11. Bekannte Grenzen
+- Bildscans ohne Text werden nicht gelesen (kein OCR); sie stehen zur Prüfung.
+- Kartenabgleich nur für BW-Bank/LBBW-CorporateWorld-Mastercard-PDFs,
+  keine Girokonto-Auszüge, keine Beträge aus Rechnungen.
+- Dauert die Auswertung einer PDF länger als zehn Sekunden, wird sie für
+  diese Datei abgebrochen und zur Prüfung vorgemerkt.
+- Der Katalog enthält 39 Dienste und zwei Firmenkonten für unklare Dienste.
+  Unklare Dienste werden beim erkannten Unternehmen gesammelt.

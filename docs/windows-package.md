@@ -19,6 +19,8 @@ Rechnungsabruf\
   goco invoice.exe            launcher: runtime\python.exe -I -X utf8 -m goco --config Konfiguration\config.json start
   ANLEITUNG.txt               short German guide for the manager
   BUILD-MANIFEST.json         hashes of every file, build ID and inputs
+  goco.cmd                    command line: runtime\python.exe -I -X utf8 -m goco --config "%LOCALAPPDATA%\goco_invoice_collector\config.json" <args>
+                              (prints a German hint and exits 2 before the first start; --version and --help always run)
   Konfiguration\config.json   first-start template (persistent_profile) with the vendor catalog
   runtime\                    bundled Python, dependencies and this project
 ```

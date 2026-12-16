@@ -1,5 +1,12 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## Windows standalone release candidate 0.2.0 — 16 December 2026
+
+- Packaging approach unchanged: portable ZIP from `packaging/build_release.py` with the pinned CPython 3.12 runtime and the existing launcher (no refresh needed; dependencies, runtime lock and `launcher.c` unchanged). No installer framework added.
+- Added `goco.cmd` to the Windows ZIP so the CLI commands (Drive folder, reconcile-period, bank-check, export-period, collect-period) run with the bundled Python on the user's profile; before the first start it prints a German hint instead of an English config error. `ANLEITUNG.txt` rewritten in German (installation, Google setup, Drive, month/year, card comparison, missing statements, ZIP, data locations, update/uninstall, limits). No production code changed.
+- Verified with the packaged executable in a clean environment (no PATH Python, synthetic profile and documents in paths with spaces and umlauts): version, first start, menu, Drive link and persistence; all application tests run by the packaged interpreter against the packaged code (only the catalog-generator test, which needs the repo's build script, does not apply); CLI scenario for card comparison, missing statement, duplicate and invalid statements, offline ZIP export; upgrade from release 0.2.0+a65ded542971 keeps profile, OAuth file, archive and kept statements (config only gains the Miro service); deleting the program folders leaves all user data in place.
+- Not verified: a different, clean Windows machine; SmartScreen behaviour of the unsigned launcher; a live Google sign-in from the packaged build.
+
 ## October 2026 end-to-end acceptance — 16 December 2026, passed
 
 - `reconcile-period 2026-10 --statement <local PDF>`: the second card's October statement validated (balances checked) and kept locally; no Gmail or receipt collection (runs and archive unchanged, 705 documents); a repeated import reported "bereits vorhanden" and kept no second copy.

@@ -30,6 +30,18 @@ TARGETS = {
 LOCK = ROOT/'packaging/runtime-bundles.lock.json'
 LOCK_SCHEMA = 2
 LAUNCHER = 'launcher/goco invoice.exe'
+# Command-line entry next to the starter: the same bundled Python, always on the user's own profile.
+WINDOWS_CLI = ('@echo off\r\n'
+               'rem goco-Befehle, z. B.: goco.cmd drive set-folder "<Ordnerlink>" oder goco.cmd export-period 2026-10\r\n'
+               'if /i "%~1"=="--version" goto run\r\n'
+               'if /i "%~1"=="--help" goto run\r\n'
+               'if not exist "%LOCALAPPDATA%\\goco_invoice_collector\\config.json" (\r\n'
+               '  echo Noch nicht eingerichtet: Bitte zuerst "goco invoice.exe" starten und das Gmail-Postfach eingeben.\r\n'
+               '  exit /b 2\r\n'
+               ')\r\n'
+               ':run\r\n'
+               '"%~dp0runtime\\python.exe" -I -X utf8 -m goco --config "%LOCALAPPDATA%\\goco_invoice_collector\\config.json" %*\r\n'
+               'exit /b %ERRORLEVEL%\r\n').encode('ascii')
 # Where the sources came from. Varies with Git state, so it stays outside the ZIPs, release.json,
 # SHA256SUMS.txt and the build ID.
 PROVENANCE = 'provenance.json'
@@ -434,6 +446,7 @@ def release_entries(cache, build, target):
     entries['Rechnungsabruf/ANLEITUNG.txt'] = Entry(canonical_text((ROOT/'packaging'/platform/'ANLEITUNG.txt').read_bytes()))
     if target == 'windows':
         entries['Rechnungsabruf/goco invoice.exe'] = runtime[LAUNCHER]
+        entries['Rechnungsabruf/goco.cmd'] = Entry(WINDOWS_CLI)
     else:
         entries['Rechnungsabruf/Rechnungsabruf starten.command'] = Entry(
             canonical_text((ROOT/'packaging/macos/starter.command').read_bytes()), 0o755)

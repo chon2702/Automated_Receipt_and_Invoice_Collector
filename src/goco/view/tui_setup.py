@@ -7,7 +7,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import App
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import Button, Input, Label
+from textual.widgets import Button, Input, Label, Static
 
 from goco.models.accounts.config import load_config
 from goco.models.accounts.profiles import add_mailbox, _raw, _save
@@ -59,7 +59,13 @@ def configure_profile(config_path, address, oauth_path, storage, drive_link=''):
 
 class SetupApp(App):
     TITLE = 'GOCO Belege · Einrichtung'
-    CSS = GocoApp.CSS + '\nScreen { align: center middle; } #setup-status { height: auto; }'
+    CSS = GocoApp.CSS + '''
+    Screen { align: center middle; } #setup-status { height: auto; }
+    #setup-layout { width: 96%; max-width: 130; height: auto; max-height: 94%; }
+    #setup-layout #dialog { width: 1fr; max-width: 90; }
+    #setup-brand { width: 34; height: auto; margin-right: 2; }
+    #setup-brand-line { height: 1; margin-bottom: 1; }
+    '''
 
     def __init__(self, config_path):
         super().__init__()
@@ -67,24 +73,37 @@ class SetupApp(App):
         self.config = load_config(config_path)
 
     def compose(self):
-        with VerticalScroll(id='dialog'):
-            yield Label('Willkommen bei GOCO Belege', classes='title')
-            yield Label('Gmail-Konto und Google-OAuth-Datei auswählen. Belege bleiben als Originale erhalten. '
-                        'Die Anmeldung erfolgt anschließend in den Einstellungen über Ihren Browser.')
-            yield Label('Gmail- oder Google-Workspace-Adresse')
-            yield Input(placeholder='buchhaltung@firma.de', id='setup-email')
-            yield Label('Google-OAuth-Datei (Desktop-App, JSON)')
-            yield Input(placeholder='Datei auswählen …', id='setup-oauth')
-            yield Button('OAuth-Datei auswählen …', id='pick-oauth')
-            yield Label('Belegordner (bestehende Archive werden nicht verändert)')
-            yield Input(value=str(self.config.storage_root), id='setup-storage')
-            yield Button('Belegordner auswählen …', id='pick-initial-storage')
-            yield Label('Google-Drive-Ordnerlink (optional)')
-            yield Input(placeholder='https://drive.google.com/drive/folders/…', id='setup-drive')
-            yield Label('', id='setup-status')
-            with Horizontal(classes='buttons'):
-                yield Button('Einrichtung speichern', id='setup-save', variant='primary')
-                yield Button('Beenden', id='setup-quit')
+        from goco.view.branding import Brand, brand_line
+        with Horizontal(id='setup-layout'):
+            yield Brand(id='setup-brand')
+            with VerticalScroll(id='dialog'):
+                yield from self.form(brand_line)
+
+    def on_resize(self, event):
+        # The logo stands beside the form; on narrow terminals only the brand line remains.
+        wide = event.size.width >= 100
+        self.query_one('#setup-brand').display = wide
+        self.query_one('#setup-brand-line').display = not wide
+
+    def form(self, brand_line):
+        yield Static(brand_line(), id='setup-brand-line')
+        yield Label('Willkommen bei GOCO Belege', classes='title')
+        yield Label('Gmail-Konto und Google-OAuth-Datei auswählen. Belege bleiben als Originale erhalten. '
+                    'Die Anmeldung erfolgt anschließend in den Einstellungen über Ihren Browser.')
+        yield Label('Gmail- oder Google-Workspace-Adresse')
+        yield Input(placeholder='buchhaltung@firma.de', id='setup-email')
+        yield Label('Google-OAuth-Datei (Desktop-App, JSON)')
+        yield Input(placeholder='Datei auswählen …', id='setup-oauth')
+        yield Button('OAuth-Datei auswählen …', id='pick-oauth')
+        yield Label('Belegordner (bestehende Archive werden nicht verändert)')
+        yield Input(value=str(self.config.storage_root), id='setup-storage')
+        yield Button('Belegordner auswählen …', id='pick-initial-storage')
+        yield Label('Google-Drive-Ordnerlink (optional)')
+        yield Input(placeholder='https://drive.google.com/drive/folders/…', id='setup-drive')
+        yield Label('', id='setup-status')
+        with Horizontal(classes='buttons'):
+            yield Button('Einrichtung speichern', id='setup-save', variant='primary')
+            yield Button('Beenden', id='setup-quit')
 
     def on_mount(self):
         self.register_theme(GOCO_DARK)

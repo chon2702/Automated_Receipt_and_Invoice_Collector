@@ -330,6 +330,18 @@ class PaymentDetail(ModalScreen):
         self.dismiss(('local', None))
 
 
+class Splash(ModalScreen):
+    """Brand screen while the first data load runs; closes as soon as it ends."""
+
+    CSS = '#splash { width: auto; height: auto; padding: 1 4; background: $surface; border: round $primary; }'
+
+    def compose(self) -> ComposeResult:
+        from goco.view.branding import Brand
+        with Vertical(id='splash'):
+            yield Brand()
+            yield Label('Zahlungen und Rechnungen werden geladen …', classes='muted')
+
+
 class NavContent(TabbedContent):
     """Navigation tabs, then the period bar, then the selected view."""
 
@@ -486,7 +498,12 @@ class GocoApp(App):
         if self.start_settings:
             self.screen_stack[0].query_one('#tabs', TabbedContent).active = 'settings'
             self.notify('Einrichtung gespeichert. Jetzt Gmail und bei Bedarf Drive anmelden.', timeout=15)
+        self.push_screen(Splash())
         self.load()
+
+    def end_splash(self):
+        if isinstance(self.screen, Splash):
+            self.pop_screen()
 
     def load(self):
         if self.busy:
@@ -508,6 +525,7 @@ class GocoApp(App):
         except Exception as error:
             self.call_from_thread(self.operation_error, error)
         finally:
+            self.call_from_thread(self.end_splash)
             self.call_from_thread(self.set_busy, False, 'Bereit')
 
     def show(self, overview):

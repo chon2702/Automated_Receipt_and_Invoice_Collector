@@ -1,5 +1,18 @@
 # Implementation ledger â€” plan: docs/superpowers/plans/2026-11-05-goco-mvp.md
 
+## Functional Textual implementation — 16 December 2026, owner acceptance pending
+
+Owner-approved continuation of the uncommitted prototype; no PySide6. The inherited branch/HEAD and two untracked prototype files were inspected and preserved in ignored `tmp/textual-implementation/`. Baseline independently reproduced: **824 passed, 1 unchanged skip**. The accepted CLI/backend and production archives remain intact.
+
+The Textual adapter uses the existing concurrent period collector, validated local import, statement recovery, authentication/settings commands and ZIP export. Added conservative labelled-total/currency matching and small atomic local JSON manual-assignment persistence, stable distinct transaction identities, correction/removal, reference/conflict checks and conservative complete-window collection proof. The main table, explicit period/actions, readable merchants, actual file selector and scrollable dialogs were refined and tested at 120×40 and 80×24. FACEBK/PRM aliases do not enable services.
+
+Actual-data acceptance and screenshots remain private under ignored `tmp/textual-implementation/`. The owner accepted the functional implementation. All 8,522 protected production/profile/archive/release files had identical before/after hashes and file sets.
+
+Expanded full suite: **861 passed, 1 unchanged skip in 291.06 seconds**. Final focused/packaging selection after the last refinements: **168 passed in 20.08 seconds**, including 37 new cases; all pre-existing tests retained. Compile checks and `git diff --check` pass. Textual 8.2.8/Rich 15.0.0 and dependencies are pinned and licenses retained. Existing embedded Windows CPython 3.12.16 passed import, headless navigation/file selection and release-builder dependency validation with the new wheels. Network download succeeded; no compilation needed for UI wheels. Zig is absent, and no launcher compilation or pinned-runtime refresh was attempted. Existing runtime bundles must be refreshed before a future package build. No live OAuth/collection UI acceptance or clean-machine Windows acceptance is claimed.
+
+Full findings, operation instructions, private screenshot/evidence locations and limitations: [Textual acceptance](textual-acceptance.md). Stop for owner acceptance; no commit, push, tag, distribution replacement or release publication performed.
+
+
 ## Windows standalone release candidate 0.2.0 — 16 December 2026
 
 - Packaging approach unchanged: portable ZIP from `packaging/build_release.py` with the pinned CPython 3.12 runtime and the existing launcher (no refresh needed; dependencies, runtime lock and `launcher.c` unchanged). No installer framework added.

@@ -1,0 +1,135 @@
+"""Textual application adapter; collection, import and export use the accepted backend."""
+import hashlib
+import json
+from pathlib import Path
+
+from goco.controller.commands import Context, ReconcilePeriod, ExportPeriod
+from goco.controller.collect_period import PeriodCollector, period_months
+from goco.controller.payments import build_overview, _shift
+from goco.models.accounts.config import load_config
+from goco.models import parse_month
+from goco.models.documents.pdf_text import extract_pdf_text
+from goco.models.documents.importer import ImportMetadata, import_file
+from goco.models.payment_assignments import AssignmentStore
+from goco.models.persistence.index import Index
+from goco.models.persistence.locking import WriterLock
+from goco.models.persistence.storage import DocumentStore, atomic_json
+
+
+class Workflows:
+    def __init__(self, config_path):
+        self.config_path = Path(config_path)
+        self.cache = {}
+        self.refresh()
+
+    def refresh(self):
+        self.config = load_config(self.config_path)
+        self.store = DocumentStore(self.config.storage_root, Index(self.config.state_dir / 'index.sqlite3'),
+                                   self.config.max_bytes)
+        self.assignments = AssignmentStore(self.config.state_dir)
+        self.context = Context(self.config, self.store, self.store.index)
+
+    def scope(self, period):
+        months = period_months(period, self.config.timezone)
+        return [*_shift(months[0], -1), *months, *_shift(months[-1], 1)]
+
+    @property
+    def fingerprint(self):
+        # A mailbox/rule/folder change invalidates previous collection coverage.
+        return hashlib.sha256(self.config_path.read_bytes()).hexdigest()
+
+    @property
+    def coverage_path(self):
+        return self.config.state_dir / 'payment-collection-coverage.json'
+
+    def run_fingerprint(self):
+        rows = [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in sorted((self.store.root / 'runs').glob('*.json'))]
+        return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+    def coverage(self):
+        if not self.coverage_path.exists():
+            return {}
+        data = json.loads(self.coverage_path.read_text(encoding='utf-8'))
+        return data.get('months', {}) if (data.get('config_sha256') == self.fingerprint
+                and data.get('runs_sha256') == self.run_fingerprint()) else {}
+
+    def overview(self, period, progress=lambda done, total: None):
+        self.refresh()
+        coverage = self.coverage()
+        complete = all(coverage.get(month) is True for month in self.scope(period))
+        def text(path):
+            key = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
+            if key not in self.cache:
+                self.cache[key] = extract_pdf_text(path.read_bytes())
+            return self.cache[key]
+        complete_vendors = {a['vendor_id'] for a in self.config.accounts if a['collection'] == 'gmail'} if complete else set()
+        return build_overview(self.config, self.store, period, period_months(period, self.config.timezone),
+                              text, self.assignments.load(), progress, complete_vendors)
+
+    def collect(self, period, progress=lambda message: None):
+        from goco.controller.guided import connect_drive
+        self.refresh()
+        months = self.scope(period)
+        central = period_months(period, self.config.timezone)
+        results = []
+        with WriterLock(self.config.state_dir):
+            coverage = self.coverage()
+            # Invalidate first; interrupted or later failing scans cannot leave stale success.
+            for month in months:
+                coverage[month] = False
+            def save():
+                atomic_json(self.coverage_path, {'schema_version': 1, 'config_sha256': self.fingerprint,
+                                                'months': coverage, 'runs_sha256': self.run_fingerprint()})
+            save()
+            clients, errors = connect_drive(self.config, interactive=False)
+            for target, covered in [(period, central), (months[0], [months[0]]), (months[-1], [months[-1]])]:
+                progress(f'Abruf {target}: Gmail und Drive …')
+                summary = PeriodCollector(self.config, self.store, drive_clients=clients, drive_errors=errors,
+                    progress=lambda box, count: progress(f'Gmail: {count} Nachrichten geprüft'),
+                    drive_progress=lambda stats: progress('Drive: Dateien werden geprüft …')).collect(target)
+                source_ok = any(s.status == 'completed' for s in summary.sources.values())
+                unresolved = any(item['outcome'] in ('review_required', 'manual_required') and not item.get('document_id')
+                                 for item in getattr(summary, 'outcomes', []))
+                accounts = [a['id'] for a in self.config.accounts if a['collection'] == 'gmail']
+                for month in covered:
+                    window = parse_month(month, self.config.timezone)
+                    gmail_complete = all(any(item.get('account_id') == account and item.get('success') is True
+                        and item.get('start_epoch', window.start_epoch + 1) <= window.start_epoch
+                        and item.get('end_epoch', 0) >= window.end_epoch
+                        for item in getattr(summary, 'coverage', [])) for account in accounts)
+                    coverage[month] = bool(source_ok and not summary.failed and not unresolved and gmail_complete)
+                save()
+                results.append(summary)
+        return results
+
+    def assign(self, payment, document_id):
+        invoice = next((d for d in self.store.documents() if d.document_id == document_id), None)
+        if document_id and invoice is None:
+            raise ValueError('document_missing')
+        if invoice and (invoice.conflict or invoice.document_type not in ('invoice', 'receipt')):
+            raise ValueError('document_not_eligible')
+        # Check current automatic claims across the search window; the JSON file also
+        # reserves manual claims made in any other period.
+        if document_id:
+            overview = self.overview(f'{payment.booking_date:%Y-%m}')
+            selected = next((i for i in overview.invoices if i.document_id == document_id or document_id in i.aliases), None)
+            if selected and any(key != payment.key for key in selected.assigned_to):
+                raise ValueError('document_already_assigned')
+        self.assignments.set(payment.key, document_id, invoice.sha256 if invoice else None)
+
+    def import_invoice(self, path, account_id, period):
+        account = self.config.account(account_id)
+        with WriterLock(self.config.state_dir):
+            result = import_file(path, ImportMetadata(account, 'invoice'), self.store)
+            if result.document_id:
+                # Import uses the same original validation and atomic output as the CLI.
+                self.store.export_month(period_months(period, self.config.timezone)[-1], [result.document_id])
+        if not result.document_id:
+            raise ValueError(result.reason)
+        return result.document_id
+
+    def reconcile(self, period, path=None, drive=False):
+        return ReconcilePeriod(period, (path,) if path else (), drive).execute(self.context)
+
+    def export(self, period):
+        return ExportPeriod(period).execute(self.context).data

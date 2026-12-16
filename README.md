@@ -98,6 +98,9 @@ Runtime inputs are fixed by hash. See [release build and verification](docs/rele
 
 ## Start
 
+The functional Textual interface can be started with `.\.venv\Scripts\python.exe -m goco.view.tui --config <profile-config.json> --period 2026-10`.
+It uses the same backend as the CLI. See [Textual operation and acceptance](docs/textual-acceptance.md) for matching rules, persistence, runtime findings and remaining acceptance checks.
+
 Run these commands from the project folder in PowerShell.
 
 ```powershell

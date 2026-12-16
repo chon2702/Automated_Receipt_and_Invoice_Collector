@@ -1,0 +1,345 @@
+"""Presentation model for the payment view: one row per card transaction and its invoice status.
+
+Shared by every interface (Textual now, a desktop GUI later). It only reads: kept card
+statements, the period's collection folders and the stored originals. Invoice evidence is
+deliberately narrow: an invoice counts as found for a payment only when it belongs to the
+recognized provider AND a labelled total/payment amount has the matching explicit currency AND no other
+payment needs the same invoice. Everything weaker is a candidate.
+"""
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+import hashlib
+import json
+from collections import Counter
+import re
+
+from goco.models import bank
+
+FOUND, MISSING, REVIEW, UNASSIGNED = 'Rechnung gefunden', 'Rechnung fehlt', 'Zu prüfen', 'Nicht zugeordnet'
+PAYMENT, CREDIT, SETTLEMENT = 'Zahlung', 'Gutschrift', 'Kartenausgleich'
+
+
+@dataclass
+class Invoice:
+    document_id: str
+    vendor_id: str
+    provider: str
+    service: str
+    filename: str
+    path: object
+    months: list
+    sources: list
+    assigned_to: list = field(default_factory=list)
+    sha256: str = ""
+    document_type: str = "invoice"
+    conflict: bool = False
+    evidence: set = field(default_factory=set)
+    aliases: list = field(default_factory=list)
+
+
+@dataclass
+class Payment:
+    key: str
+    booking_date: date
+    transaction_date: date
+    merchant: str
+    card: str
+    card_label: str
+    amount: object
+    currency: str | None
+    foreign_amount: object
+    fee: object
+    kind: str
+    vendor_id: str | None = None
+    provider: str = ''
+    status: str = ''
+    reason: str = ''
+    invoice: Invoice | None = None
+    candidates: list = field(default_factory=list)
+    merchant_label: str = ""
+
+
+@dataclass
+class CoverageGap:
+    card: str
+    card_label: str
+    first: date
+    last: date
+    next_statement: bool  # the missing days lie after the card's latest statement
+
+
+@dataclass
+class PeriodOverview:
+    period: str
+    months: list
+    start: date
+    end: date
+    payments: list
+    invoices: list
+    gaps: list
+    cards: dict
+    complete: bool
+    search_months: list = field(default_factory=list)
+    collection_complete: bool = False
+
+
+def provider_labels():
+    """Readable provider name per vendor id (company name, else the single service label)."""
+    from goco.models.vendors.catalog import COMPANY_NAMES, RETIRED_SERVICES, SERVICES
+    labels = {}
+    for service in SERVICES:
+        labels.setdefault(service['account']['vendor_id'], []).append(service['label'])
+    names = {vendor: (COMPANY_NAMES.get(vendor) or found)[0] if len(found) > 1 or vendor in COMPANY_NAMES
+             else found[0] for vendor, found in labels.items()}
+    retired = {s['vendor_id']: s['product'] for s in RETIRED_SERVICES}
+    return names, retired
+
+
+def service_labels():
+    from goco.models.vendors.catalog import SERVICES
+    return {service['account']['id']: service['label'] for service in SERVICES}
+
+
+def card_label(card, labels):
+    return f'…{card}' + (f' · {labels[card]}' if card in labels else '') if card else 'unbekannte Karte'
+
+
+def build_overview(config, store, period, months, read_text, manual=None, progress=lambda done, total: None,
+                   collection_complete=False):
+    """Payments of the period with invoice status; read_text(path) returns a PDF's text or ''."""
+    from goco.controller.collect_period import card_labels
+    from goco.controller.drive import STATEMENT_FOLDER
+    manual = manual or {}
+    start, end = bank.month_range(months)
+    names = bank.provider_names(config.accounts)
+    providers, retired = provider_labels()
+    services = service_labels()
+    labels = card_labels(config)
+    kept = bank.kept_statements(store.root / STATEMENT_FOLDER)
+    expected = bank.expected_cards(kept, start, end)
+    search = [*_shift(months[0], -1), *months, *_shift(months[-1], 1)]
+    match_start, match_end = bank.month_range(search)
+    statements, _ = bank.combine([bank.parse_statement(item.path.read_bytes()) for item in kept
+                                  if item.start <= match_end and match_start <= item.end])
+    gaps = []
+    for card, (first, last) in sorted(expected.items()):
+        own = [s for s in statements if s.card == card]
+        latest = max((s.end for s in own), default=None)
+        for gap_start, gap_end in bank.coverage_gaps(first, last, own):
+            gaps.append(CoverageGap(card, card_label(card, labels), gap_start, gap_end,
+                                    latest is not None and gap_start > latest))
+
+    # Invoices collected from one month before to one month after the period: invoices often
+    # arrive before or after the card is charged.
+    search = [*_shift(months[0], -1), *months, *_shift(months[-1], 1)]
+    invoices, by_sha = {}, {}
+    for folder, path, doc in store.period_files(search)[0]:
+        if doc.sha256 in by_sha:
+            invoice = by_sha[doc.sha256]
+        else:
+            invoice = Invoice(doc.document_id, doc.vendor_id, providers.get(doc.vendor_id, doc.vendor_id),
+                              services.get(doc.account_id.rsplit('-', 1)[0], ''), doc.original_filename, store.root / doc.original_path, [],
+                              sorted({s.get('method', '') for s in doc.sources}), sha256=doc.sha256,
+                              document_type=doc.document_type, conflict=doc.conflict)
+            by_sha[doc.sha256] = invoices[doc.document_id] = invoice
+        if doc.vendor_id != invoice.vendor_id or doc.conflict:
+            invoice.conflict = True
+        if doc.document_id not in invoice.aliases:
+            invoice.aliases.append(doc.document_id)
+        if folder.name not in invoice.months:
+            invoice.months.append(folder.name)
+
+    payments = []
+    for statement in statements:
+        occurrences = Counter()
+        for row in statement.transactions:
+            if not match_start <= row.booking_date <= match_end:
+                continue
+            kind = SETTLEMENT if row.text.lower().startswith('ausgleich') else (CREDIT if row.amount > 0 else PAYMENT)
+            signature = [statement.card, str(row.transaction_date), str(row.booking_date), row.text,
+                         str(row.amount), row.currency, str(row.foreign_amount), str(row.fee)]
+            base = json.dumps(signature, ensure_ascii=True)
+            occurrences[base] += 1
+            key = hashlib.sha256((base + '|' + str(occurrences[base])).encode()).hexdigest()
+            payment = Payment(key, row.booking_date, row.transaction_date, row.text, statement.card or '',
+                              card_label(statement.card, labels), row.amount, row.currency, row.foreign_amount,
+                              row.fee, kind)
+            if kind == PAYMENT:
+                found, display, unconfigured = recognize_merchant(row.text, names, config.accounts)
+                payment.merchant_label = display
+                if len(found) == 1:
+                    payment.vendor_id = next(iter(found))
+                    payment.provider = display
+                elif found:
+                    payment.provider = ' / '.join(sorted(providers.get(v, v) for v in found))
+                    payment.reason = 'Mehrere Anbieter möglich'
+                else:
+                    hit = next((name for vendor, name in retired.items()
+                                if re.search(r'(?i)\b' + re.escape(vendor) + r'\b', row.text)), None)
+                    payment.reason = (f'{unconfigured or hit} ist nicht als Dienst eingerichtet'
+                                      if unconfigured or hit else 'Händler nicht erkannt')
+            payments.append(payment)
+
+    # Explicit manual references remain resolvable even if a collection-folder copy
+    # is later removed. The authoritative archive UUID and hash are the reference.
+    known = {ref for invoice in invoices.values() for ref in [invoice.document_id, *invoice.aliases]}
+    requested = set()
+    for payment in payments:
+        record = manual.get(payment.key, {})
+        ref = record if isinstance(record, str) else record.get('document_id')
+        if ref and ref not in known:
+            requested.add(ref)
+    if requested:
+        for doc in store.documents():
+            if doc.document_id not in requested:
+                continue
+            invoice = by_sha.get(doc.sha256)
+            if invoice is None:
+                invoice = Invoice(doc.document_id, doc.vendor_id, providers.get(doc.vendor_id, doc.vendor_id),
+                                  services.get(doc.account_id.rsplit('-', 1)[0], ''), doc.original_filename,
+                                  store.root / doc.original_path, [],
+                                  sorted({source.get('method', '') for source in doc.sources}), sha256=doc.sha256,
+                                  document_type=doc.document_type, conflict=doc.conflict)
+                by_sha[doc.sha256] = invoices[doc.document_id] = invoice
+            invoice.aliases.append(doc.document_id)
+
+    # Labelled totals with explicit currency are the only automatic amount evidence.
+    relevant = [p for p in payments if p.vendor_id]
+    pool = [i for i in invoices.values() if i.vendor_id in {p.vendor_id for p in relevant}]
+    for done, invoice in enumerate(pool, 1):
+        invoice.evidence = total_evidence(read_text(invoice.path) or '')
+        progress(done, len(pool))
+    assign_payments(payments, list(invoices.values()), manual, collection_complete)
+    cards = {s.card: card_label(s.card, labels) for s in statements}
+    return PeriodOverview(period, months, start, end, sorted((p for p in payments if start <= p.booking_date <= end), key=lambda p: (p.booking_date, p.merchant, p.key)),
+                          sorted(invoices.values(), key=lambda i: (i.provider, i.filename)), gaps, cards, bool(statements) and not gaps, search, bool(collection_complete))
+
+
+def _shift(month, delta):
+    year, number = int(month[:4]), int(month[5:]) + delta
+    year, number = year + (number - 1) // 12, (number - 1) % 12 + 1
+    return [f'{year:04d}-{number:02d}']
+
+
+# Recognition is a display/routing hint only. It never establishes invoice evidence.
+ALIASES = ((r'\bFACEBK\b', 'meta', 'Meta'),
+           (r'\bPRM\s+GMBH\b', 'prm', 'ParkRaum-Management'),
+           (r'\bOPENAI\b', 'openai', 'OpenAI'))
+
+
+def recognize_merchant(text, names, accounts):
+    enabled = {a['vendor_id'] for a in accounts}
+    for pattern, vendor, label in ALIASES:
+        if re.search(pattern, text, re.I):
+            return ([vendor], label, None) if vendor in enabled else ([], label, label)
+    found = bank.providers_for(text, names)
+    labels, retired = provider_labels()
+    if len(found) == 1:
+        return found, labels.get(found[0], found[0]), None
+    for vendor, label in retired.items():
+        if re.search(r'(?i)\b' + re.escape(vendor) + r'\b', text):
+            return [], label, label
+    # Keep unknown names recognizable; control characters never reach the terminal.
+    label = re.sub(r'\s+', ' ', ''.join(c for c in text if c.isprintable())).strip()
+    label = re.split(r'\s{1,}[A-Z]{2}\s+\d{4,}', label)[0]
+    return found, label[:36] or 'Unbekannter Händler', None
+
+
+# Deliberately bounded: no subtotal, tax, balance due, unit price, or arbitrary occurrence.
+TOTAL_LABEL = re.compile(r'^(?:invoice total|total amount|grand total|amount paid|payment amount|'
+                         r'total paid|total|rechnungsbetrag|gesamtbetrag|gesamtsumme|'
+                         r'zahlungsbetrag|gezahlter betrag)\s*:?[ \t]*(.*)$', re.I)
+MONEY = re.compile(r'(?<![\w.,])(?:(EUR|USD|GBP|CHF|CAD|AUD|JPY|€|US\$)\s*)?'
+                   r'(-?\d+(?:[.,]\d{3})*(?:[.,]\d{2}))'
+                   r'(?:\s*(EUR|USD|GBP|CHF|CAD|AUD|JPY|€|US\$))?(?![\w.,])')
+
+
+def total_evidence(text):
+    evidence = set()
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        label = TOTAL_LABEL.fullmatch(line.strip())
+        if not label:
+            continue
+        tail = label.group(1).strip()
+        if not tail and index + 1 < len(lines):
+            tail = lines[index + 1].strip()
+        match = MONEY.fullmatch(tail)
+        if not match:
+            continue
+        first, number, last = match.groups()
+        currencies = { {'€': 'EUR', 'US$': 'USD'}.get(c.upper(), c.upper())
+                      for c in (first, last) if c }
+        if len(currencies) != 1 or number.startswith('-'):
+            continue
+        # Last punctuation is the decimal separator; preceding ones are grouping.
+        clean = re.sub(r'[.,]', '', number[:-3]) + '.' + number[-2:]
+        evidence.add((Decimal(clean), currencies.pop()))
+    return evidence
+
+
+def assign_payments(payments, invoices, manual, collection_complete=False):
+    by_id = {ref: i for i in invoices for ref in [i.document_id, *i.aliases]}
+    matches, claims = {}, {}
+    for invoice in invoices:
+        invoice.assigned_to.clear()
+    for p in payments:
+        p.invoice = None
+        p.candidates = [i for i in invoices if i.vendor_id == p.vendor_id
+                        and i.document_type in ('invoice', 'receipt')]
+        if p.kind != PAYMENT:
+            continue
+        value = abs(p.foreign_amount) if p.foreign_amount is not None else abs(p.amount)
+        currency = p.currency if p.foreign_amount is not None else 'EUR'
+        exact = [i for i in p.candidates if not i.conflict and (value, currency) in i.evidence
+                 and not (p.currency and p.foreign_amount is None)]
+        matches[p.key] = exact
+        for i in exact:
+            claims.setdefault(i.document_id, set()).add(p.key)
+    # Manual claims reserve an original even if that transaction is outside this view.
+    manual_claims = {}
+    resolved = {}
+    for key, record in manual.items():
+        if isinstance(record, str):  # prototype call compatibility
+            record = {'document_id': record}
+        ref = record.get('document_id')
+        invoice = by_id.get(ref)
+        if invoice and record.get('sha256') and record['sha256'] != invoice.sha256:
+            invoice = None
+        resolved[key] = invoice
+        if ref:
+            canonical = invoice.document_id if invoice else ref
+            manual_claims.setdefault(canonical, set()).add(key)
+    for p in payments:
+        if p.kind != PAYMENT:
+            continue
+        if p.key in manual:
+            record = manual[p.key]
+            ref = record if isinstance(record, str) else record.get('document_id')
+            invoice = resolved[p.key]
+            if not ref:
+                p.status, p.reason = REVIEW, 'Zuordnung manuell entfernt'
+            elif invoice is None:
+                p.status, p.reason = REVIEW, 'Manuell zugeordnete Rechnung fehlt oder wurde verändert'
+            elif invoice.conflict or invoice.document_type not in ('invoice', 'receipt'):
+                p.status, p.reason = REVIEW, 'Rechnung ist als widersprüchliche Version gespeichert'
+            elif len(manual_claims[invoice.document_id]) > 1:
+                p.status, p.reason = REVIEW, 'Widersprüchliche manuelle Zuordnungen'
+            else:
+                p.status, p.invoice, p.reason = FOUND, invoice, 'Manuell bestätigt'
+        elif not p.vendor_id:
+            p.status = UNASSIGNED
+        else:
+            exact = matches[p.key]
+            if len(exact) == 1 and len(claims[exact[0].document_id]) == 1 and not manual_claims.get(exact[0].document_id):
+                p.status, p.invoice, p.reason = FOUND, exact[0], 'Eindeutiger Gesamt-/Zahlungsbetrag und Währung'
+            elif p.candidates:
+                p.status, p.reason = REVIEW, ('Mehrere passende Rechnungen oder konkurrierende Zahlung' if exact
+                                             else 'Gesamtbetrag und Währung nicht eindeutig belegt')
+            elif collection_complete is True or (isinstance(collection_complete, set) and p.vendor_id in collection_complete):
+                p.status, p.reason = MISSING, 'Keine Rechnung im vollständig abgerufenen Suchzeitraum'
+            else:
+                p.status, p.reason = REVIEW, 'Abruf des Suchzeitraums nicht vollständig bestätigt'
+        if p.invoice:
+            p.invoice.assigned_to.append(p.key)

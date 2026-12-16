@@ -7,7 +7,7 @@ name = "goco-autoinvoices"
 version = "0.2.0"
 description = "Original invoice collection from Gmail and manual imports"
 requires-python = ">=3.12"
-dependencies = ["google-auth-oauthlib>=1.2,<2", "keyring>=25,<26", "requests>=2.32,<3", "defusedxml>=0.7,<1", "tzdata>=2026.1", "pypdf>=6.21.4,<7"]
+dependencies = ["google-auth-oauthlib>=1.2,<2", "keyring>=25,<26", "requests>=2.32,<3", "defusedxml>=0.7,<1", "tzdata>=2026.1", "pypdf>=6.21.4,<7", "textual==8.2.8", "rich==15.0.0"]
 
 [project.optional-dependencies]
 azure = ["azure-identity>=1.17,<2"]
@@ -16,6 +16,7 @@ test = ["pytest>=8,<10"]
 
 [project.scripts]
 goco = "goco.view.cli:entrypoint"
+goco-tui = "goco.view.tui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

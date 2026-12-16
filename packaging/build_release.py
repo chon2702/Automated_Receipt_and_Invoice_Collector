@@ -447,6 +447,7 @@ def release_entries(cache, build, target):
     if target == 'windows':
         entries['Rechnungsabruf/goco invoice.exe'] = runtime[LAUNCHER]
         entries['Rechnungsabruf/goco.cmd'] = Entry(WINDOWS_CLI)
+        entries['Rechnungsabruf/GOCO Belege.cmd'] = Entry(WINDOWS_CLI.replace(b'-m goco --config', b'-m goco.view.tui --config'))
     else:
         entries['Rechnungsabruf/Rechnungsabruf starten.command'] = Entry(
             canonical_text((ROOT/'packaging/macos/starter.command').read_bytes()), 0o755)

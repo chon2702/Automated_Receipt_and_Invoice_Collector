@@ -117,7 +117,8 @@ def test_header_logo_and_user_at_each_size(config_file, size, narrow):
             assert header.region.height == (1 if narrow else 9)
             assert app.query_one('#header-logo').display is not narrow or not app.query_one('#header-logo').region.width
             user = app.query_one('#header-user')
-            assert 'Angemeldet als VA' in str(user.render()) and user.region.right == size[0]
+            assert 'va.person@example.test' in str(user.render()) and user.region.right == size[0]
+            assert 'Angemeldet' not in str(user.render())
             assert 'goconut' in str(app.query_one('#header-title').render())
             assert app.query_one('#table').region.height >= size[1] - (21 if not narrow else 15)  # header, navigation, period, notice, filters, counts, footer
     asyncio.run(scenario())

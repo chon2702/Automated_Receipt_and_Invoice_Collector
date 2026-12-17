@@ -38,7 +38,8 @@ def test_navigation_order_position_and_no_toolbar(config_file, size):
         assert app.query_one('#tabs', TabbedContent).active == 'payments'  # start view
         assert tabs.region.y == 9  # directly below the header: logo with a petrol row above and below
         assert app.query_one('#header-logo').region.height == 9
-        assert 'Angemeldet als VA' in str(app.query_one('#header-user').render())
+        header_user = str(app.query_one('#header-user').render())
+        assert 'va.person@example.test' in header_user and 'Angemeldet' not in header_user
         assert app.query_one('#header-user').region.right == size[0]  # user in the upper right corner
         bar = app.query_one('#period-bar')
         assert bar.region.y == tabs.region.y + tabs.region.height  # period directly below navigation
@@ -50,13 +51,13 @@ def test_navigation_order_position_and_no_toolbar(config_file, size):
         table = app.query_one('#table', DataTable)
         # header 3, navigation 1, period 3, coverage notice 2, filters 3, counts 1-2, footer 1
         assert table.region.height >= size[1] - 21  # the payment table gets the rest of the screen
-        assert app.sub_title == 'Oktober 2026 · Angemeldet als VA'
+        assert app.sub_title == 'Oktober 2026 · va.person@example.test'
         for view in VIEWS:
             app.query_one('#tabs', TabbedContent).active = view
             await pilot.pause(0.05)
             assert app.query_one('#period-bar').region.height == 3  # visible in every view
             assert app.query_one('#period-month', Select).value == 10  # period kept across views
-            assert app.sub_title.endswith('Angemeldet als VA')
+            assert app.sub_title.endswith('va.person@example.test')
     run(config_file, size, check)
 
 
@@ -89,7 +90,7 @@ def test_context_actions_live_in_their_views(config_file):
         where = {'#collect-payments': 'payments', '#search': 'payments', '#import-statement': 'payments',
                  '#status': 'payments', '#open-invoice': 'invoices', '#open-archive': 'invoices',
                  '#recovery': 'review', '#reconcile': 'review', '#do-export': 'export', '#pick-export': 'export',
-                 '#pick-storage': 'settings'}
+                 '#save-drive': 'settings', '#appearance': 'settings'}
         for selector, view in where.items():
             node = app.query_one(selector)
             assert next(a.id for a in node.ancestors if a.id in VIEWS) == view, selector

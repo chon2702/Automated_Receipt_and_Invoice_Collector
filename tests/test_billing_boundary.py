@@ -27,8 +27,10 @@ def overview(gaps):
     payments = [payment()]
     docs = [invoice()]
     assign_payments(payments, docs, {})
-    return PeriodOverview('2026-10', ['2026-10'], date(2026, 10, 1), date(2026, 10, 31),
+    data = PeriodOverview('2026-10', ['2026-10'], date(2026, 10, 1), date(2026, 10, 31),
                           payments, docs, gaps, {'8292': '…8292'}, False)
+    data.statement_search = 'searched'
+    return data
 
 
 BOUNDARY = CoverageGap('8292', '…8292 · Kreditkarte VA', date(2026, 10, 31), date(2026, 10, 31), True, True)

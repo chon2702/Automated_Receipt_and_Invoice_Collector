@@ -24,8 +24,11 @@ def sample_overview():
     docs = [invoice()]
     assign_payments([first, second], docs, {})
     gap = CoverageGap('1234', '…1234 · Buchhaltung', date(2026, 10, 31), date(2026, 10, 31), True)
-    return PeriodOverview('2026-10', ['2026-10'], date(2026, 10, 1), date(2026, 10, 31),
-                          [first, second], docs, [gap], {'1234': '…1234'}, False)
+    overview = PeriodOverview('2026-10', ['2026-10'], date(2026, 10, 1), date(2026, 10, 31),
+                              [first, second], docs, [gap], {'1234': '…1234'}, False)
+    overview.email = 'va.person@example.test'
+    overview.statement_search = 'searched'  # as after "Belege abrufen": the missing statement is reported
+    return overview
 
 
 @pytest.mark.parametrize('size', [(120, 40), (80, 24)])

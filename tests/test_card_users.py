@@ -300,12 +300,12 @@ def test_tui_shows_person_and_identification_problem(config_file, monkeypatch, t
         asyncio.run(scenario())
 
     def va(app):
-        assert app.sub_title.endswith('Angemeldet als VA')
+        assert app.sub_title.endswith(VA) and 'Angemeldet' not in app.sub_title
         assert app.query_one('#notice', Static).has_class('hidden')
     run(VA, va)
 
     def unknown(app):
-        assert 'Angemeldet' not in app.sub_title
+        assert app.sub_title.endswith('someone@example.test')
         notice = app.query_one('#notice', Static)
         assert not notice.has_class('hidden') and 'keiner Person zugeordnet' in str(notice.render())
     run('someone@example.test', unknown)
@@ -560,21 +560,24 @@ def test_admin_view_selector_only_in_settings(config_file, monkeypatch, tmp_path
 
     async def admin(app, pilot):
         assert not app.query('#card-filter')  # no card filter in the payment view
-        assert app.sub_title.endswith('Angemeldet als Admin · Ansicht VA')
+        assert app.sub_title.endswith(ADMIN) and 'Ansicht' not in app.sub_title
+        assert 'Person VA' in str(app.query_one('#counts', Label).render())  # small context hint in Zahlungen
         select = app.query_one('#working-context', Select)
         assert [str(o[0]) for o in select._options] == ['VA · Karte …8292', 'VL · Karte …5384']
         assert {p.card for p in app.visible_payments()} == {'8292'}
         select.value = 'VL'
         await wait(app, pilot)
-        assert app.sub_title.endswith('Angemeldet als Admin · Ansicht VL')
+        assert app.sub_title.endswith(ADMIN)  # switching keeps the authenticated Gmail account
         assert list(app.visible_payments()) == []
-        assert '0 Zahlungen' in str(app.query_one('#counts', Label).render())
-        assert not app.query_one('#import-statement').has_class('hidden')  # VL's October statement is missing
-        assert 'Kreditkartenabrechnung für Oktober 2026 fehlt' in str(app.query_one('#notice').render())
+        counts = str(app.query_one('#counts', Label).render())
+        assert '0 Zahlungen' in counts and 'Person VL' in counts and 'Abrechnung wird beim Abruf gesucht' in counts
+        # VL's October statement is missing, but nothing was searched yet: no warning before collection
+        assert app.query_one('#import-statement').has_class('hidden')
+        assert app.query_one('#notice').has_class('hidden')
     run(ADMIN, '2026-10', admin)
 
     async def va(app, pilot):
-        assert not app.query('#working-context') and app.sub_title.endswith('Angemeldet als VA')
+        assert not app.query('#working-context') and app.sub_title.endswith(VA)
         assert app.query_one('#import-statement').has_class('hidden')
     run(VA, '2026-10', va)
 

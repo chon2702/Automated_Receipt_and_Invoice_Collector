@@ -114,13 +114,28 @@ class Workflows:
         overview.source_complete = {source: all((by_source.get(month) or {}).get(source) is True
                                                 for month in self.scope(period))
                                     for source in ('gmail', 'google_drive')}
+        overview.email = self.account_email()
+        # Missing statements are reported only after this period's statement search ran.
+        states = [self.coverage('statements').get(month) for month in self.scope(period)]
+        overview.statement_search = ('failed' if 'failed' in states else
+                                     'not_configured' if 'not_configured' in states else
+                                     'searched' if states and all(s == 'searched' for s in states) else '')
         if self.card_user is not None:
+            overview.own_cards = list(self.card_user.cards)
             overview.user = self.identity.name if self.identity is not None else self.card_user.name
             overview.context = self.card_user.name if self.people else ''
             overview.user_problem = self.user_problem or ('' if self.card_user.cards else 'card_user_no_statements')
             from goco.models.card_users import card_owners
             overview.card_owners = card_owners(self.config_path, self.card_user)
         return overview
+
+    def account_email(self):
+        """The authenticated Gmail address; Admin keeps it whichever person is shown."""
+        if self.signed_in_email:
+            return self.signed_in_email
+        if self.identity is not None and self.identity.email:
+            return self.identity.email
+        return self.config.mailboxes[0]['address'] if self.config.mailboxes else ''
 
     def collect(self, period, progress=lambda message: None):
         from goco.controller.guided import connect_drive
@@ -137,11 +152,13 @@ class Workflows:
             for month in requested:
                 coverage[month] = False
             sources = self.coverage('sources')
+            statements = self.coverage('statements')
             for month in requested:
                 sources[month] = {'gmail': False, 'google_drive': False}
+                statements.pop(month, None)  # an interrupted run leaves the statement search undone
             def save():
                 atomic_json(self.coverage_path, {'schema_version': 1, 'config_sha256': self.fingerprint,
-                                                'months': coverage, 'sources': sources,
+                                                'months': coverage, 'sources': sources, 'statements': statements,
                                                 'runs_sha256': self.run_fingerprint()})
             save()
             clients, errors = connect_drive(self.config, interactive=False)
@@ -166,6 +183,13 @@ class Workflows:
                     status = lambda name: getattr(summary.sources.get(name), 'status', 'not_configured')
                     sources[month] = {'gmail': bool(status('gmail') == 'completed' and gmail_complete),
                                       'google_drive': status('google_drive') in ('completed', 'not_configured')}
+                    # The card statement search: a failed Drive scan or download is no "not found".
+                    drive = summary.sources.get('google_drive')
+                    failed_download = any(item.get('status') == 'download_failed'
+                                          for item in getattr(drive, 'statements', []) or [])
+                    statements[month] = ('not_configured' if status('google_drive') == 'not_configured' else
+                                         'searched' if status('google_drive') == 'completed' and not failed_download
+                                         else 'failed')
                 save()
                 results.append(summary)
             self.carry_other_coverage(runs_before)

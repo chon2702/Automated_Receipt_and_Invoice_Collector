@@ -152,32 +152,6 @@ class FilePicker(ModalScreen):
         self.dismiss(None)
 
 
-class StorageChange(ModalScreen):
-    BINDINGS = [Binding('escape', 'dismiss', 'Abbrechen')]
-
-    def __init__(self, old, new):
-        super().__init__()
-        self.old, self.new = old, new
-
-    def compose(self):
-        with VerticalScroll(id='dialog'):
-            yield Label('Belegordner ändern', classes='title')
-            yield Label(Text(f'Bisher: {self.old}\nNeu: {self.new}'))
-            yield Label('Es werden keine Belege verschoben, zusammengeführt, überschrieben oder gelöscht. '
-                        'Das bisherige Archiv bleibt erhalten. Der neue Ordner wird als eigenes Archiv verwendet.')
-            with Horizontal(classes='buttons'):
-                yield Button('Diesen Ordner verwenden', id='storage-confirm', variant='primary')
-                yield Button('Abbrechen', id='storage-cancel')
-
-    @on(Button.Pressed, '#storage-confirm')
-    def confirm(self):
-        self.dismiss(True)
-
-    @on(Button.Pressed, '#storage-cancel')
-    def cancel(self):
-        self.dismiss(False)
-
-
 class ImportDialog(ModalScreen):
     BINDINGS = [Binding('escape', 'dismiss', 'Abbrechen')]
 
@@ -519,7 +493,29 @@ class GocoApp(App):
                     yield Input(value=str(Path.home() / 'Documents' / 'goco_invoice_collector' / 'Belege' / 'exports'),
                                 id='export-dir', disabled=True)
             with TabPane('Einstellungen', id='settings'):
-                yield VerticalScroll(id='settings-body')
+                with VerticalScroll(id='settings-body'):
+                    yield Label('Darstellung', classes='section')
+                    yield Select([('Dunkel', 'goco-dunkel'), ('Hell', 'goco-hell')], value='goco-dunkel',
+                                 allow_blank=False, id='appearance')
+                    people = self.workflows.people if self.workflows else []
+                    if people:  # Admin only: whose card, Drive folders and receipts are shown
+                        current = self.workflows.card_user.name if self.workflows.card_user else people[0].name
+                        yield Label('Person', classes='section')
+                        yield Select([(f'{u.name} · Karte …{u.card}' if u.card else u.name, u.name) for u in people],
+                                     value=current if current in {u.name for u in people} else people[0].name,
+                                     allow_blank=False, id='working-context')
+                        yield Label('Kreditkarte, Drive-Ordner, Abgleich und ZIP gelten für die gewählte Person. '
+                                    'Das Gmail-Konto bleibt das angemeldete.', classes='muted')
+                    yield Label('Gmail-Konto', classes='section')
+                    yield Label('', id='gmail-account')
+                    with Horizontal(classes='buttons'):
+                        yield Button('Gmail anmelden', id='login')
+                    yield Label('Google-Drive-Ordner', classes='section')
+                    yield Input(placeholder='Ordnerlink aus Google Drive', id='drive-link')
+                    with Horizontal(classes='buttons'):
+                        yield Button('Link speichern', id='save-drive')
+                        yield Button('Drive anmelden', id='login-drive')
+                    yield Label('Gmail und Drive werden beim Abruf der Belege geprüft.', classes='muted')
         yield Footer()
 
     def on_mount(self):
@@ -577,22 +573,37 @@ class GocoApp(App):
         self.fill_invoices()
         self.fill_review()
         notice = self.screen_stack[0].query_one('#notice', Static)
-        if overview.user_problem:
+        gaps = self.statement_gaps()
+        if overview.user_problem and overview.user_problem != 'card_user_no_statements':
             notice.update(Text.assemble(('▲ Kreditkarte: ', 'bold yellow'), USER_PROBLEMS.get(
                 overview.user_problem, 'Die Kreditkarten-Zuordnung in card_users.json ist nicht eindeutig.')))
             notice.remove_class('hidden')
-        elif overview.open_gaps:
-            gap = overview.open_gaps[0]
-            months = sorted({f'{d:%Y-%m}' for g in overview.open_gaps for d in (g.first, g.last)})
+        elif gaps:
+            months = sorted({f'{d:%Y-%m}' for g in gaps for d in (g.first, g.last)})
             label = ', '.join(period_label(m) for m in months)
-            notice.update(Text.assemble((f'▲ Kreditkartenabrechnung für {label} fehlt. ', 'bold yellow'),
-                                        f'{gap.card_label.replace("…", "Karte …")} · Abgleich unvollständig.'))
+            card = gaps[0].card_label.replace('…', 'Karte …')
+            reason = {'failed': 'Die Suche in Google Drive ist fehlgeschlagen. Anmeldung prüfen oder die Abrechnung importieren.',
+                      'not_configured': 'Kein Drive-Ordner eingerichtet. Bitte die Abrechnung importieren.'}.get(
+                overview.statement_search, f'In Google Drive wurde keine Abrechnung für {card} gefunden.')
+            notice.update(Text.assemble((f'▲ Kreditkartenabrechnung für {label} fehlt. ', 'bold yellow'), reason))
             notice.remove_class('hidden')
         else:
             notice.add_class('hidden')
         self.screen_stack[0].query_one('#notice-bar').set_class(notice.has_class('hidden'), 'hidden')
-        self.screen_stack[0].query_one('#import-statement', Button).set_class(not bool(overview.open_gaps), 'hidden')
-        self.screen_stack[0].query_one('#recovery', Button).set_class(not bool(overview.open_gaps), 'hidden')
+        self.screen_stack[0].query_one('#import-statement', Button).set_class(not gaps, 'hidden')
+        self.screen_stack[0].query_one('#recovery', Button).set_class(not gaps, 'hidden')
+
+    def statement_gaps(self):
+        """Missing card statements, reported only after "Belege abrufen" searched them for the period."""
+        o = self.overview
+        if o is None or not getattr(o, 'statement_search', ''):
+            return []  # not searched yet: the view stays neutral
+        if o.open_gaps:
+            return o.open_gaps
+        if not getattr(o, 'statement_files', None):  # no statement of the person for the period at all
+            from goco.controller.payments import CoverageGap
+            return [CoverageGap(card, f'…{card}', o.start, o.end, False) for card in getattr(o, 'own_cards', [])]
+        return []
 
     def visible_payments(self):
         search = self.screen_stack[0].query_one('#search', Input).value.strip().lower()
@@ -629,12 +640,18 @@ class GocoApp(App):
             + (f' · {other} Gutschriften/Ausgleiche' if other else ''))
 
     def statement_status(self):
-        """Compact card statement state for the counts line."""
+        """Compact card statement state for the counts line (Admin: the person shown first)."""
         o = self.overview
-        if o is None or o.user_problem or o.open_gaps:
-            return ''  # the notice above the table explains it
-        cards = ', '.join(c.split(' · ')[0] for c in o.cards.values())
-        return f'Abrechnung {cards} ✓' if cards else 'Keine Abrechnung'
+        if o is None:
+            return ''
+        person = f'Person {o.context}' if getattr(o, 'context', '') else ''
+        if self.statement_gaps() or (o.user_problem and o.user_problem != 'card_user_no_statements'):
+            state = ''  # the notice above the table explains it
+        elif o.cards and not o.open_gaps:
+            state = 'Abrechnung ' + ', '.join(c.split(' · ')[0] for c in o.cards.values()) + ' ✓'
+        else:
+            state = 'Abrechnung wird beim Abruf gesucht'
+        return ' · '.join(part for part in (person, state) if part)
 
     def coverage_notes(self):
         """Period and card coverage details, shown on demand (ⓘ Details)."""
@@ -647,7 +664,10 @@ class GocoApp(App):
                  + (f' · {len(o.unclear)} ohne eindeutige Person (nicht im Abgleich)' if getattr(o, 'unclear', None) else ''),
                  'Belegsuche: ' + ', '.join(f'{name} ' + ('vollständig' if (o.source_complete or {}).get(key) else 'nicht vollständig')
                                             for name, key in (('Gmail', 'gmail'), ('Drive', 'google_drive'))),
-                 'Kartenabgleich: ' + ('keine Abrechnungen vorhanden' if not o.cards else
+                 'Kreditkartenabrechnung: ' + (', '.join(getattr(o, 'statement_files', []) or []) or 'keine lokal vorhanden'),
+                 'Kartenabgleich: ' + ('Abrechnung wird beim Abruf gesucht' if (not o.cards or o.open_gaps)
+                                       and not getattr(o, 'statement_search', '') else
+                                       'keine Abrechnungen vorhanden' if not o.cards else
                                        'vollständig' if o.complete else
                                        'unvollständig – eine Abrechnung fehlt' if o.open_gaps else
                                        'vollständig bis auf die Abrechnungsgrenze am Monatsende'),
@@ -672,7 +692,7 @@ class GocoApp(App):
         table.clear()
         todo = {REVIEW: 'Beleg prüfen', MISSING: 'Beleg beschaffen oder hinzufügen',
                 UNASSIGNED: 'Händler prüfen', OPEN: 'Belege abrufen'}
-        for gap in self.overview.open_gaps:
+        for gap in self.statement_gaps():
             table.add_row(day(gap.first), gap.card_label, '', Text('▲ Abrechnung fehlt', style='yellow'),
                           'Kreditkartenabrechnung hinzufügen', key='gap|' + str(len(table.rows)))
         for p in self.overview.payments:
@@ -689,43 +709,32 @@ class GocoApp(App):
                           f'Beleg {invoice.filename[:40]}: kein Monatsordner und kein Monat im Dateinamen · nicht im Abgleich',
                           key='unclear|' + invoice.document_id)
 
+    def settings_mailbox(self):
+        """The profile's Gmail account: the authenticated one, else the first configured one."""
+        config = getattr(self, 'settings_config', None)
+        if config is None or not config.mailboxes:
+            return None
+        email = self.workflows.account_email().lower() if self.workflows else ''
+        return next((m for m in config.mailboxes if m['address'].lower() == email), config.mailboxes[0])
+
     def fill_settings(self):
+        """Updates the settings composed once in compose(); widgets are never removed and mounted again."""
         from goco.models.accounts.config import load_config
-        body = self.screen_stack[0].query_one('#settings-body', VerticalScroll)
-        body.remove_children()
+        screen = self.screen_stack[0]
         try:
             config = load_config(self.config_path)
         except (ValueError, OSError):
-            body.mount(Label('Die Einstellungen konnten nicht gelesen werden.'))
+            screen.query_one('#gmail-account', Label).update('Die Einstellungen konnten nicht gelesen werden.')
             return
         self.settings_config = config
-        people = self.workflows.people if self.workflows else []
-        if people:  # Admin only: whose card, Drive folders and receipts are shown
-            body.mount(Label('Ansicht', classes='section'))
-            current = self.workflows.card_user.name if self.workflows.card_user else people[0].name
-            body.mount(Select([(f'{u.name} · Karte …{u.card}' if u.card else u.name, u.name) for u in people],
-                              value=current if current in {u.name for u in people} else people[0].name,
-                              allow_blank=False, id='working-context'))
-            body.mount(Label(f'Gmail bleibt das angemeldete Konto ({self.workflows.identity.name}).', classes='muted'))
-            body.mount(Label('Kreditkarte, Drive-Ordner, Abgleich und ZIP gelten für die gewählte Person.',
-                             classes='muted'))
-        body.mount(Label('Gmail-Konten', classes='section'))
-        body.mount(Select([(b['address'], b['id']) for b in config.mailboxes], id='mailbox', prompt='Konto auswählen',
-                          value=config.mailboxes[0]['id'] if config.mailboxes else Select.NULL))
-        body.mount(Label('Anmeldestatus wird beim Zugriff geprüft.', classes='muted'))
-        body.mount(Input(placeholder='Neue Gmail-/Workspace-Adresse', id='new-mailbox'))
-        body.mount(Horizontal(Button('Konto hinzufügen', id='add-mailbox'), Button('Gmail anmelden', id='login'), classes='buttons'))
-        body.mount(Label('Google-Drive-Ordner', classes='section'))
-        body.mount(Input(value=config.mailboxes[0].get('drive_folder_url', '') if config.mailboxes else '',
-                         placeholder='Ordnerlink des ausgewählten Kontos', id='drive-link'))
-        body.mount(Horizontal(Button('Link speichern', id='save-drive'), Button('Zugriff prüfen', id='check-drive'), classes='buttons'))
-        body.mount(Horizontal(Button('Drive anmelden', id='login-drive'), Button('Anmeldungen prüfen', id='check-connections'), classes='buttons'))
-        body.mount(Label('Belegordner', classes='section'))
-        body.mount(Label(str(config.storage_root)))
-        body.mount(Horizontal(Button('Ordner öffnen', id='open-storage'), Button('Speicherort wählen …', id='pick-storage'), classes='buttons'))
-        body.mount(Label('Ein neuer Speicherort wird nur ausgewählt. Vorhandene Belege bleiben unverändert am bisherigen Ort.', classes='muted'))
-        body.mount(Label('Darstellung: Strg+T für Hell/Dunkel', classes='muted'))
-        self.screen_stack[0].query_one('#export-dir', Input).value = str(config.storage_root / 'exports')
+        box = self.settings_mailbox()
+        screen.query_one('#gmail-account', Label).update(box['address'] if box else 'Kein Gmail-Konto eingerichtet')
+        screen.query_one('#drive-link', Input).value = (box or {}).get('drive_folder_url', '')
+        if self.workflows and self.workflows.card_user is not None and screen.query('#working-context'):
+            select = screen.query_one('#working-context', Select)
+            if select.value != self.workflows.card_user.name:
+                select.value = self.workflows.card_user.name
+        screen.query_one('#export-dir', Input).value = str(config.storage_root / 'exports')
 
     def set_busy(self, busy, message):
         self.busy = busy
@@ -774,6 +783,11 @@ class GocoApp(App):
             other = any(item.get('status') == 'statement_other_card' for item in (result.data or {}).get('provided', []))
             self.notify('Diese Kreditkartenabrechnung gehört nicht zur Karte des angemeldeten Nutzers und wurde nicht übernommen.'
                         if other else 'Vorgang nicht vollständig: Abrechnung oder Anmeldung prüfen.', severity='warning')
+        elif hasattr(result, 'data') and any(item.get('status') in ('added', 'duplicate')
+                                             for item in (result.data or {}).get('provided', [])):
+            item = next(i for i in result.data['provided'] if i.get('status') in ('added', 'duplicate'))
+            self.notify(f'Kreditkartenabrechnung vorhanden: Karte …{item["card"]}, {day(item["start"])} – {day(item["end"])}. '
+                        'Der Abgleich ist aktualisiert.', timeout=10)
         elif isinstance(result, dict) and result.get('gmail_connected'):
             self.notify('Gmail verbunden · ' + ('Drive verbunden' if result['drive_connected'] else 'kein Drive-Ordner eingerichtet'), timeout=10)
         elif isinstance(result, dict) and result.get('failed'):
@@ -812,14 +826,14 @@ class GocoApp(App):
         self.load()
 
     def update_title(self):
-        user = self.overview.user if self.overview else ''
-        context = getattr(self.overview, 'context', '') if self.overview else ''
-        if user and context:
-            user = f'{user} · Ansicht {context}'
-        self.sub_title = period_label(self.period) + (f' · Angemeldet als {user}' if user else '')
+        email = getattr(self.overview, 'email', '') if self.overview else ''
+        if not email and self.workflows:
+            email = self.workflows.account_email()
+        self.sub_title = period_label(self.period) + (f' · {email}' if email else '')
         header = self.screen_stack[0].query_one('#app-header')
         narrow = header.has_class('narrow')
-        who = Text(f'Angemeldet als {user}' if user else '', style=f'bold {CORAL}' if user else '')
+        user = email
+        who = Text(email, style=f'bold {CORAL}' if email else '')
         if narrow:
             text = who
         else:
@@ -848,29 +862,6 @@ class GocoApp(App):
         self.notify('\n'.join([self.scope_text(), *self.coverage_notes()]), title='Details', timeout=15)
 
 
-    @on(Button.Pressed, '#pick-storage')
-    def pick_storage(self):
-        if self.busy or not self.workflows:
-            return
-        def selected(path):
-            if path and path.resolve() != self.settings_config.storage_root.resolve():
-                def confirmed(ok):
-                    if ok:
-                        def apply():
-                            self.workflows.set_storage(path)
-                            self.call_from_thread(self.fill_settings)
-                        self.run_operation(apply, 'Speicherort wird ausgewählt …')
-                self.push_screen(StorageChange(self.settings_config.storage_root, path), confirmed)
-        self.push_screen(FilePicker(directory=True, initial=self.settings_config.storage_root), selected)
-
-    @on(Button.Pressed, '#check-connections')
-    def check_connections(self):
-        selected = self.screen_stack[0].query_one('#mailbox', Select).value
-        if selected is Select.NULL:
-            self.notify('Bitte zuerst ein Konto auswählen.', severity='warning')
-        elif self.workflows:
-            self.run_operation(lambda: self.workflows.check_connections(selected), 'Gmail und Drive werden geprüft …')
-
     def collection_progress(self, message):
         self.screen_stack[0].query_one('#operation', Static).update(message)
 
@@ -888,8 +879,9 @@ class GocoApp(App):
     @on(Button.Pressed, '#recovery')
     @on(Button.Pressed, '#import-statement')
     def recovery(self):
-        if self.overview and self.overview.open_gaps:
-            self.recover(self.overview.open_gaps[0])
+        gaps = self.statement_gaps()
+        if gaps:
+            self.recover(gaps[0])
 
     def recover(self, gap):
         def done(result):
@@ -919,43 +911,32 @@ class GocoApp(App):
             return
         self.run_operation(lambda: self.workflows.set_context(event.value), f'Ansicht {event.value} wird geladen …')
 
-    @on(Select.Changed, '#mailbox')
-    def mailbox_changed(self, event):
-        if event.value is Select.NULL:
-            return
-        box = self.settings_config.mailbox(event.value)
-        self.screen_stack[0].query_one('#drive-link', Input).value = box.get('drive_folder_url', '')
-
-    @on(Button.Pressed, '#add-mailbox')
     @on(Button.Pressed, '#login')
     @on(Button.Pressed, '#login-drive')
     @on(Button.Pressed, '#save-drive')
-    @on(Button.Pressed, '#check-drive')
     def settings_action(self, event):
         if not self.workflows or self.busy:
             return
-        from goco.controller.commands import Login, DriveLogin, DriveCheck, SetDriveFolder
-        from goco.models.accounts.profiles import add_mailbox
+        from goco.controller.commands import Login, DriveLogin, SetDriveFolder
         action = event.button.id
-        selected = self.screen_stack[0].query_one('#mailbox', Select).value
-        address = self.screen_stack[0].query_one('#new-mailbox', Input).value
-        link = self.screen_stack[0].query_one('#drive-link', Input).value
-        if action != 'add-mailbox' and selected is Select.NULL:
-            self.notify('Bitte zuerst ein Konto auswählen.', severity='warning')
+        box = self.settings_mailbox()
+        if box is None:
+            self.notify('Kein Gmail-Konto eingerichtet.', severity='warning')
             return
+        selected = box['id']
+        link = self.screen_stack[0].query_one('#drive-link', Input).value
         def perform():
-            if action == 'add-mailbox':
-                add_mailbox(self.config_path, address)
-            else:
+            try:
                 command = {'login': lambda: Login(selected), 'login-drive': lambda: DriveLogin(selected),
-                           'check-drive': lambda: DriveCheck(selected),
                            'save-drive': lambda: SetDriveFolder(link, selected)}[action]()
                 result = command.execute(self.workflows.context)
                 if result.exit_code:
                     raise ValueError(result.error or 'operation_failed')
-            self.workflows.refresh()
-            self.call_from_thread(self.fill_settings)
-        self.run_operation(perform, 'Einstellungen / Anmeldung werden geprüft …')
+                self.workflows.refresh()
+            finally:  # the settings show the saved state also after a failed action
+                self.call_from_thread(self.fill_settings)
+        self.run_operation(perform, {'login': 'Gmail-Anmeldung …', 'login-drive': 'Drive-Anmeldung …',
+                                     'save-drive': 'Drive-Ordner wird gespeichert …'}[action])
 
     @on(Button.Pressed, '#open-invoice')
     def open_selected_invoice(self):
@@ -966,7 +947,6 @@ class GocoApp(App):
         key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
         self.open_file(next(i for i in self.overview.invoices if i.document_id == key).path)
 
-    @on(Button.Pressed, '#open-storage')
     @on(Button.Pressed, '#open-archive')
     @on(Button.Pressed, '#pick-export')
     def open_folder(self, event):
@@ -1004,7 +984,7 @@ class GocoApp(App):
             self.open_file(invoice.path)
             return
         if key.startswith('gap|'):
-            self.recover(self.overview.open_gaps[int(key[4:])])
+            self.recover(self.statement_gaps()[int(key[4:])])
             return
         payment = next(p for p in self.overview.payments if p.key == key)
 
@@ -1046,6 +1026,12 @@ class GocoApp(App):
 
     def action_toggle_theme(self):
         self.theme = 'goco-hell' if self.theme == 'goco-dunkel' else 'goco-dunkel'
+        self.screen_stack[0].query_one('#appearance', Select).value = self.theme
+
+    @on(Select.Changed, '#appearance')
+    def appearance_changed(self, event):
+        if event.value in ('goco-hell', 'goco-dunkel') and event.value != self.theme:
+            self.theme = event.value
 
     def action_reload(self):
         self.load()

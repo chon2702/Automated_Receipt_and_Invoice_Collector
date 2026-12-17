@@ -83,3 +83,7 @@ Owner-accepted. One person per view: VA and VL see their own card, Drive folder,
 ## Monthly service-level view — 17 December 2026
 
 Owner-accepted. Statuses Gefunden / Fehlt / Abruf offen / Nicht zugeordnet / Zu prüfen; the „Belege“ column shows the number and source of the month's receipts of the service (e.g. „4 Drive“); the payment detail lists all of them with „Beleg öffnen“, exact assignment is optional. Rechnungen shows the month's receipts with their month and „Genau zugeordnet“. ⓘ Details explains the month rule.
+
+## Simplified settings and statement workflow — 17 December 2026
+
+Owner-accepted. Settings: Darstellung (Hell/Dunkel), Gmail-Konto with „Gmail anmelden“, Google-Drive-Ordner with „Link speichern“/„Drive anmelden“, Person (Admin only). Header: Gmail address and period. No missing-statement warning before „Belege abrufen“.

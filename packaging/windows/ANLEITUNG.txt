@@ -36,16 +36,18 @@ Python, Git oder andere Entwicklungswerkzeuge werden nicht benötigt.
    Optional den freigegebenen Drive-Ordnerlink einfügen und speichern.
 3. Unter Einstellungen Gmail und bei Bedarf Drive anmelden. Der Browser
    fragt nach dem Lesezugriff; dort das gewünschte Google-Konto wählen.
-4. „Anmeldungen prüfen“ kontrolliert die bestehenden Verbindungen.
-5. In der internen Ausgabe ist die Zuordnung VA/VL/Admin schon enthalten;
+   Ob Gmail und Drive erreichbar sind, prüft der nächste „Belege abrufen“.
+4. In der internen Ausgabe ist die Zuordnung VA/VL/Admin schon enthalten;
    sonst Nutzer einrichten (siehe unten), damit Zahlungen erscheinen.
-Weitere Postfächer können unter Einstellungen hinzugefügt werden.
+Einstellungen zeigt nur: Hell/Dunkel, das Gmail-Konto, den Drive-Ordnerlink
+und – nur für Admin – die Person VA oder VL.
 
 Nutzer VA, VL und Admin
 Das Programm erkennt anhand der angemeldeten Gmail-Adresse, wer arbeitet.
 VA und VL sehen nur die eigene Kreditkarte, die Belege aus dem eigenen
 Kartenordner in Drive und ihr eigenes Gmail. Admin wählt unter Einstellungen
-die Ansicht VA oder VL; oben steht dann z. B. „Angemeldet als Admin · Ansicht VA“.
+die Person VA oder VL; über der Zahlungstabelle steht dann z. B. „Person VA“.
+Oben rechts steht immer die angemeldete Gmail-Adresse und der Zeitraum.
 Gmail bleibt dabei das Gmail von Admin. Karte, Drive-Ordner, Abgleich und ZIP
 gelten für die gewählte Person; die Auswahl bleibt nach dem Neustart erhalten.
 Drive-Belege außerhalb der Kartenordner gehören keiner Person: Sie werden nicht
@@ -59,15 +61,15 @@ Nur ohne interne Ausgabe von Hand einrichten:
 2. Die Datei mit dem Editor öffnen und VA_EMAIL_PLACEHOLDER und
    VL_EMAIL_PLACEHOLDER durch die Gmail-Adressen von VA und VL ersetzen.
    Ordnernamen und Kartenendungen nicht ändern.
-3. Programm neu starten. Oben steht dann „Angemeldet als VA“ bzw. „VL“.
+3. Programm neu starten. Oben rechts steht dann die Gmail-Adresse von VA bzw. VL.
 Fehlt die Datei oder steht noch ein Platzhalter darin, zeigt das Programm
 keine Zahlungen, sondern einen Hinweis. Belege, Abruf und Export gehen weiter.
 
 
 4. Google-Drive-Ordner einrichten
-Unter Einstellungen das Postfach auswählen, den freigegebenen Ordnerlink
-in das Drive-Feld einfügen und „Link speichern“ wählen. „Drive anmelden“
-öffnet die Google-Freigabe; „Zugriff prüfen“ kontrolliert den Ordner.
+Unter Einstellungen den freigegebenen Ordnerlink in das Drive-Feld einfügen
+und „Link speichern“ wählen. „Drive anmelden“ öffnet die Google-Freigabe.
+Ob der Ordner lesbar ist, prüft der nächste „Belege abrufen“.
 Das Programm liest nur diesen Ordner und seine Unterordner; es ändert und
 löscht nichts in Drive. Für ein abweichendes Drive-Konto bleibt der
 fortgeschrittene Befehl goco.cmd drive set-folder "<Link>" --account <Adresse>.
@@ -79,9 +81,13 @@ Einstellungen), darunter Jahr und Monat oder „Ganzes Jahr“. Die Auswahl
 zeigt sofort die vorhandenen Daten; dabei wird nichts abgerufen.
 „Belege abrufen“ in Zahlungen startet Gmail und Drive gleichzeitig mit
 sichtbarem Fortschritt, holt dabei immer auch die Kreditkartenabrechnungen der
-Person aus Drive und gleicht danach neu ab. Fehlt eine Abrechnung, steht über
-der Tabelle „Kreditkartenabrechnung für … fehlt“ mit „Abrechnung importieren“;
-nach dem Import wird ohne neuen Abruf abgeglichen.
+Person (eine vorhandene lokale Abrechnung wird wiederverwendet, sonst aus
+Drive geladen) und gleicht danach neu ab. Vor dem Abruf zeigt das Programm
+keine Warnung zu fehlenden Abrechnungen. Wurde beim Abruf keine Abrechnung
+gefunden, steht über der Tabelle „Kreditkartenabrechnung für … fehlt“ mit
+„Abrechnung importieren“; schlug die Suche in Drive fehl, sagt der Hinweis das.
+Nach dem Import wird ohne neuen Abruf abgeglichen; „ⓘ Details“ nennt dann die
+Abrechnungsdatei mit den letzten vier Kartenziffern.
 Es zählt nur der gewählte Monat: Abruf, Belegliste, Abgleich und ZIP nutzen
 nur Belege dieses Monats, keine Vor- oder Folgemonate. Der Monat eines Belegs
 ist sein Monatsordner in Drive (z. B. 2026/10_26 oder 2026_10), sonst ein
@@ -115,8 +121,8 @@ erneut prüfen“ unter Prüffälle sammelt keine Belege erneut. Der fortgeschri
 
 
 7. Fehlende Kreditkartenabrechnung
-Fehlt für eine Karte ein Zeitraum, steht „Kreditkartenabrechnung fehlt“
-mit den letzten vier Kartenziffern und dem fehlenden Zeitraum da. Dann:
+Fehlt nach „Belege abrufen“ für eine Karte ein Zeitraum, steht
+„Kreditkartenabrechnung fehlt“ mit den letzten vier Kartenziffern da. Dann:
 - PDF in den Drive-Ordner legen (der nächste Abruf findet sie), oder
 - eine lokale Datei angeben, unter Prüffälle oder mit
   goco.cmd reconcile-period 2026-10 --statement "<PDF>"
@@ -145,10 +151,7 @@ Alle Befehle: goco.cmd --help
 - Belege, Kartenabrechnungen, ZIP-Dateien:
   Dokumente\goco_invoice_collector\Belege
 - Google-Anmeldungen: Windows-Anmeldeinformationsverwaltung
-Unter Einstellungen > Speicherort wählen einen anderen Belegordner auswählen.
-Die Bestätigung erklärt den Wechsel: Es wird nichts verschoben, zusammengeführt
-oder gelöscht. Das bisherige Archiv bleibt an seinem Ort; durch erneute Auswahl
-kann zu ihm zurückgekehrt werden.
+Der Belegordner wird bei der Einrichtung gewählt.
 Bitte keine Konfiguration, OAuth-Datei, Anmeldung oder Belege weitergeben.
 
 

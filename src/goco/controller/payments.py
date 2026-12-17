@@ -17,6 +17,7 @@ import hashlib
 import json
 from collections import Counter
 import re
+from pathlib import Path
 
 from goco.models import bank
 
@@ -97,6 +98,12 @@ class PeriodOverview:
     unclear: list = field(default_factory=list)       # receipts of the months whose person is unknown
     month_unclear: list = field(default_factory=list) # the person's receipts whose month is not reliably known
     source_complete: dict = field(default_factory=dict)  # 'gmail'/'google_drive' -> searched completely
+    email: str = ''           # the authenticated Gmail address
+    own_cards: list = field(default_factory=list)        # the person's cards (from card_users.json)
+    statement_files: list = field(default_factory=list)  # kept statements of the person overlapping the period
+    # The statement search of the last "Belege abrufen" for the period: '' (not yet searched),
+    # 'searched' (Drive searched), 'failed' (Drive search failed), 'not_configured' (no Drive folder).
+    statement_search: str = ''
 
     @property
     def open_gaps(self):
@@ -283,6 +290,8 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
     if scope is not None:  # no person and no reliable month either: still listed for Admin
         unclear += [i for i in unknown_month.values() if not i.owners]
     overview.unclear = sorted(unclear, key=lambda i: (i.provider, i.filename))
+    overview.statement_files = sorted(Path(str(item.path)).name for item in kept
+                                      if mine(item.card) and item.start <= end and start <= item.end)
     overview.month_unclear = sorted((i for i in unknown_month.values() if i.owners and visible(i)),
                                     key=lambda i: (i.provider, i.filename))
     return overview

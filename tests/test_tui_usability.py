@@ -8,7 +8,7 @@ from textual.widgets import Button, Input, Select, Static, TabbedContent
 from goco.controller.tui_workflows import Workflows
 from goco.models.accounts.config import load_config
 from goco.models.accounts.profiles import prepare_profile, needs_setup
-from goco.view.tui import GocoApp, FilePicker, StorageChange
+from goco.view.tui import GocoApp, FilePicker
 from goco.view.tui_setup import SetupApp, configure_profile
 from test_tui import sample_overview
 from test_storage import candidate
@@ -83,7 +83,7 @@ def test_month_year_and_whole_year_controls(config_file, size):
             assert app.query_one('#export-period', Select).value == '2026'
             app.query_one('#tabs', TabbedContent).active = 'settings'
             await pilot.pause(0.1)
-            app.query_one('#pick-storage', Button).scroll_visible(animate=False)
+            app.query_one('#save-drive', Button).scroll_visible(animate=False)
             await pilot.pause(0.1)
             assert app.screen.scroll_y == 0  # settings scroll locally; navigation and period stay visible
             assert app.query_one('#period-month', Select).region.y >= 0
@@ -106,7 +106,7 @@ def test_storage_switch_preserves_both_archives(config_file, tmp_path):
     assert not (new_root / 'documents').exists()
 
 
-def test_directory_picker_and_explicit_storage_confirmation(config_file, tmp_path):
+def test_directory_picker(config_file, tmp_path):
     async def scenario():
         app = GocoApp(config_file, '2026-10', lambda manual, progress: sample_overview())
         selected = []
@@ -118,11 +118,6 @@ def test_directory_picker_and_explicit_storage_confirmation(config_file, tmp_pat
             await pilot.click('#choose')
             await pilot.pause(0.05)
             assert selected == [tmp_path]
-            answers = []
-            app.push_screen(StorageChange(tmp_path / 'old', tmp_path), answers.append)
-            await pilot.pause(0.05)
-            await pilot.press('escape')
-            assert answers == [None]
     asyncio.run(scenario())
 
 

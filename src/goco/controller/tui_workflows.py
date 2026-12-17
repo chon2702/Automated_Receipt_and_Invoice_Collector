@@ -116,6 +116,10 @@ class Workflows:
                                                 for month in self.scope(period))
                                     for source in ('gmail', 'google_drive')}
         overview.email = self.account_email()
+        # For the status line only: was this period's collection never run, run incompletely or completely?
+        states = [coverage.get(month) for month in self.scope(period)]
+        overview.collection_state = ('never' if all(s is None for s in states) else
+                                     'incomplete' if any(s is False for s in states) else 'stored')
         # Missing statements are reported only after this period's statement search ran.
         states = [self.coverage('statements').get(month) for month in self.scope(period)]
         overview.statement_search = ('failed' if 'failed' in states else

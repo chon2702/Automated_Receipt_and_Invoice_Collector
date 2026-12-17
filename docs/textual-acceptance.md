@@ -99,3 +99,7 @@ Accepted by the owner. No stale rows during a period change (loading line instea
 ## Archive-based receipt availability — 17 December 2026
 
 Accepted by the owner. Webflow VA August 2026 (both invoices) is „Gefunden“ at start without collection; month folder copies are no longer needed for reconciliation or ZIP export.
+
+## Period selection and collection status — 17 December 2026
+
+Accepted by the owner. The period bar is labelled „Zeitraum“; „Belege abrufen“ carries the note „Gmail und Google Drive nach neuen Belegen durchsuchen.“ (three short lines below 110 columns). „Bereit“ is replaced by state-based messages: stored data shown, never collected, collecting, updated (only when Gmail and Drive completed for every month), incomplete. Messages reset on period and person changes; no extra rows, the table keeps its height.

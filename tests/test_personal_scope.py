@@ -420,3 +420,21 @@ def test_settled_review_files_never_leave_months_incomplete(config_file, monkeyp
     flow.collect('2026')
     coverage = flow.coverage()
     assert coverage['2026-05'] is False and coverage['2026-03'] is True and coverage['2026-04'] is True
+
+
+def test_collection_state_for_the_status_line(config_file, monkeypatch, tmp_path):
+    two_people(config_file, monkeypatch, tmp_path, ['05.10.2026 06.10.2026 ANNUAL SUBSCRIPTION -10,00'], [])
+    flow = Workflows(config_file, signed_in_email=VA)
+    assert flow.overview('2026-10').collection_state == 'never'
+    flow.coverage_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def months(value):
+        flow.coverage_path.write_text(json.dumps({'schema_version': 1, 'config_sha256': flow.fingerprint,
+                                                  'months': value, 'runs_sha256': flow.run_fingerprint()}), encoding='utf-8')
+    months({'2026-10': True})
+    assert flow.overview('2026-10').collection_state == 'stored'
+    assert flow.overview('2026-11').collection_state == 'never'
+    months({'2026-10': False})
+    assert flow.overview('2026-10').collection_state == 'incomplete'
+    months({'2026-10': True, '2026-03': False})
+    assert flow.overview('2026').collection_state == 'incomplete'

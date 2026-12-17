@@ -132,3 +132,51 @@ def test_scope_details_on_demand(config_file):
         assert any('nur Oktober 2026' in str(n.message) and 'Kartenabgleich:' in str(n.message)
                    for n in app._notifications)  # search window and coverage details on demand
     run(config_file, (120, 40), check)
+
+
+def test_period_label_collect_hint_and_status_messages(config_file):
+    """The status line says what is on screen: stored data, never collected, collecting, updated, incomplete."""
+    from textual.widgets import Static
+
+    def text(app):
+        return str(app.query_one('#operation', Static).render())
+
+    async def check(app, pilot, calls):
+        assert str(app.query_one('#period-label', Static).render()) == 'Zeitraum'
+        assert 'Gmail und Google Drive' in str(app.query_one('#collect-hint', Static).render())
+        assert 'Bereit' not in text(app)
+        state = {'value': 'never', 'complete': True}
+        seen = []
+
+        class Flows:
+            card_user, people = None, None
+
+            def collect(self, period, progress):
+                seen.append(text(app))
+                state['value'] = 'stored' if state['complete'] else 'incomplete'
+                return []
+
+            def overview(self, period, progress=None):
+                overview = sample_overview()
+                overview.period = period
+                overview.collection_state = state['value']
+                return overview
+        app.workflows = Flows()
+
+        async def settle():
+            await pilot.pause(0.1)
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.1)
+        app.load(); await settle()
+        assert text(app) == 'Für diesen Zeitraum noch nicht abgerufen.'
+        app.query_one('#collect-payments', Button).press(); await settle()
+        assert seen[-1] == 'Gmail und Google Drive werden durchsucht …'
+        assert text(app) == 'Belege sind aktualisiert.'
+        app.query_one('#period-month', Select).value = 11; await settle()  # no stale message after a change
+        assert text(app) == 'Gespeicherte Belege werden angezeigt.'
+        state['complete'] = False
+        app.query_one('#collect-payments', Button).press(); await settle()
+        assert text(app) == 'Abruf unvollständig – Details anzeigen.'  # never "aktualisiert" if a source failed
+        app.query_one('#period-month', Select).value = 10; await settle()
+        assert text(app) == 'Abruf unvollständig – Details anzeigen.'  # the stored state says so too
+    run(config_file, (80, 24), check)

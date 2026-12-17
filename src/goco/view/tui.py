@@ -26,6 +26,10 @@ STATUS_STYLE = {FOUND: ('●', 'green'), MISSING: ('●', 'red'), REVIEW: ('▲'
                 OPEN: ('◌', 'yellow')}
 MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober',
           'November', 'Dezember']
+LOADING = 'Gespeicherte Daten werden geladen …'
+COLLECTING = 'Gmail und Google Drive werden durchsucht …'
+COLLECT_HINT = 'Gmail und Google Drive nach\nneuen Belegen durchsuchen.'
+COLLECT_HINT_COMPACT = 'Gmail und Google Drive\nnach neuen Belegen\ndurchsuchen.'
 
 GOCO_DARK = Theme(name='goco-dunkel', primary='#2dd4bf', secondary='#38bdf8', accent='#2dd4bf',
                   foreground='#e2e8f0', background='#0f172a', surface='#111c33', panel='#1e293b',
@@ -425,11 +429,15 @@ class GocoApp(App):
     Tab.-active, ContentTabs:focus Tab.-active { color: $background; background: $primary; text-style: bold; }
     Underline > .underline--bar { color: $primary; background: $panel; }
     #period-bar { height: 3; margin: 0 1; }
-    #period-bar #period-year { width: 14; }
-    #period-bar #period-month { width: 20; margin-left: 1; }
+    #period-label { width: 9; height: 3; content-align: left middle; text-style: bold; }
+    #period-bar #period-year { width: 12; }
+    #period-bar #period-month { width: 18; margin-left: 1; }
     #period-bar Select { min-width: 10; }
     #operation { width: 1fr; height: 3; content-align: left middle; padding: 0 2; color: $secondary; }
-    #scope-info { min-width: 19; width: 19; }
+    #scope-info { min-width: 13; width: 13; }
+    #collect-hint { width: 29; height: 3; content-align: left middle; padding: 0 0 0 1; color: $text-muted; }
+    #filters.compact #collect-hint { width: 23; }
+    #filters.compact Select { width: 18; }
     .actions { height: 3; margin: 0 1; }
     .actions Button { width: 34; margin-right: 1; }
     #overview-notes { margin: 1 1; }
@@ -488,11 +496,12 @@ class GocoApp(App):
             yield Static('', id='header-user')
         year = int(self.period[:4])
         period_bar = Horizontal(
+            Static('Zeitraum', id='period-label'),
             Select([(str(y), y) for y in range(min(year, date.today().year - 10), max(year, date.today().year) + 1)],
                    value=year, allow_blank=False, id='period-year'),
             Select([(name, n) for n, name in enumerate(MONTHS, 1)] + [('Ganzes Jahr', 0)],
                    value=int(self.period[5:]) if len(self.period) == 7 else 0, allow_blank=False, id='period-month'),
-            Static('Bereit', id='operation'),
+            Static('Gespeicherte Daten werden geladen …', id='operation'),
             Button('ⓘ Details', id='scope-info'),
             id='period-bar')
         with NavContent(initial='payments', id='tabs', between=period_bar):
@@ -508,6 +517,7 @@ class GocoApp(App):
                     yield Select([(s, s) for s in (FOUND, MISSING, REVIEW, UNASSIGNED, OPEN, 'Gutschrift / Ausgleich')],
                                  prompt='Status', id='status')
                     yield Button('Belege abrufen', id='collect-payments', variant='primary')
+                    yield Static(COLLECT_HINT, id='collect-hint')
                 yield Label('', id='counts')
                 yield ClickTable(id='table', cursor_type='row', zebra_stripes=True)
             with TabPane('Rechnungen', id='invoices'):
@@ -582,7 +592,7 @@ class GocoApp(App):
     def load(self):
         if self.busy:
             return
-        self.set_busy(True, 'Zahlungen und Rechnungen werden geprüft …')
+        self.set_busy(True, LOADING)
         self._load()
 
     def update_progress(self, done, total):
@@ -600,7 +610,7 @@ class GocoApp(App):
             self.call_from_thread(self.operation_error, error)
         finally:
             self.call_from_thread(self.end_splash)
-            self.call_from_thread(self.set_busy, False, 'Bereit')
+            self.call_from_thread(self.set_idle)
 
     def show(self, overview):
         self.overview = overview
@@ -830,6 +840,24 @@ class GocoApp(App):
         for selector in ('#collect-payments', '#reconcile', '#do-export', '#recovery'):
             self.screen_stack[0].query_one(selector, Button).disabled = busy
 
+    def set_idle(self):
+        self.set_busy(False, self.idle_message())
+
+    def idle_message(self):
+        """What the screen shows now, from the stored collection state of the shown period and person."""
+        o = self.overview
+        if o is None or o.period != self.period:
+            return ''
+        state = getattr(o, 'collection_state', 'stored')
+        if getattr(self, 'just_collected', None) == (o.period, getattr(o, 'context', '')):
+            # Complete only if Gmail and Drive both finished for every month of the period.
+            return 'Belege sind aktualisiert.' if state == 'stored' else 'Abruf unvollständig – Details anzeigen.'
+        if state == 'never':
+            return 'Für diesen Zeitraum noch nicht abgerufen.'
+        if state == 'incomplete':
+            return 'Abruf unvollständig – Details anzeigen.'
+        return 'Gespeicherte Belege werden angezeigt.'
+
     def operation_error(self, error):
         messages = {'document_already_assigned': 'Diese Rechnung ist bereits einer anderen Zahlung zugeordnet.',
                     'assignment_file_invalid': 'Die Zuordnungsdatei ist beschädigt. Bitte prüfen lassen.',
@@ -857,10 +885,12 @@ class GocoApp(App):
         except Exception as error:
             self.call_from_thread(self.operation_error, error)
         finally:
-            self.call_from_thread(self.set_busy, False, 'Bereit')
+            self.call_from_thread(self.set_idle)
 
     def operation_finished(self, result):
         if isinstance(result, list):
+            user = getattr(self.workflows, 'card_user', None)
+            self.just_collected = (self.period, user.name if user is not None and getattr(self.workflows, 'people', None) else '')
             failures = sum(bool(r.failed) for r in result)
             self.notify(f'Abruf beendet: {failures} Teilabrufe mit Fehlern.' if failures else 'Abruf des Suchzeitraums abgeschlossen.',
                         severity='warning' if failures else 'information')
@@ -900,6 +930,7 @@ class GocoApp(App):
             return
         if value == self.period:
             return
+        self.just_collected = None
         self.period = value
         self.update_title()
         options = [(period_label(value), value)]
@@ -948,6 +979,12 @@ class GocoApp(App):
         if header:
             header.first().set_class(event.size.width < 72, 'narrow')
             self.update_title()
+        filters = self.screen_stack[0].query('#filters')
+        if filters:  # below 110 columns the button explanation takes three short lines, the search keeps room
+            compact = event.size.width < 110
+            filters.first().set_class(compact, 'compact')
+            self.screen_stack[0].query_one('#collect-hint', Static).update(
+                COLLECT_HINT_COMPACT if compact else COLLECT_HINT)
         if self.overview is not None and self.is_year and getattr(self, 'table_mode', None) is not None:
             self.call_after_refresh(self.refresh_table)  # wider window: longer receipt names
 
@@ -962,13 +999,13 @@ class GocoApp(App):
 
 
     def collection_progress(self, message):
-        self.screen_stack[0].query_one('#operation', Static).update(message)
+        self.screen_stack[0].query_one('#operation', Static).update(Text.assemble(COLLECTING, '\n', (message, 'dim')))
 
     @on(Button.Pressed, '#collect-payments')
     def collect(self):
         if self.workflows:
             self.run_operation(lambda: self.workflows.collect(self.period,
-                lambda message: self.call_from_thread(self.collection_progress, message)), 'Abruf startet …')
+                lambda message: self.call_from_thread(self.collection_progress, message)), COLLECTING)
 
     @on(Button.Pressed, '#reconcile')
     def reconcile(self):
@@ -1008,7 +1045,10 @@ class GocoApp(App):
             return
         if self.workflows.card_user is not None and event.value == self.workflows.card_user.name:
             return
-        self.run_operation(lambda: self.workflows.set_context(event.value), f'Ansicht {event.value} wird geladen …')
+        if not self.busy:
+            self.just_collected = None
+            self.clear_period_view()
+        self.run_operation(lambda: self.workflows.set_context(event.value), LOADING)
 
     @on(Button.Pressed, '#login')
     @on(Button.Pressed, '#login-drive')

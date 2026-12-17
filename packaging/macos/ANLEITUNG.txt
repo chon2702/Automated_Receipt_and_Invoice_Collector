@@ -1,0 +1,71 @@
+goco invoice collector
+
+Einrichtung und erster Abruf
+1. ZIP vollständig entpacken und den Starter per Doppelklick öffnen.
+2. Beim ersten Start Ihre Gmail- oder Google-Workspace-Adresse eingeben.
+3. Den eigenen Desktop-OAuth-Client in Google Cloud erstellen und die Gmail API
+   aktivieren. Die heruntergeladene Datei als oauth-client.json im Ordner
+   Konfiguration neben config.json ablegen. Danach den Starter erneut öffnen.
+4. Monat mit Pfeiltasten und Enter wählen und Abruf starten bestätigen.
+5. Im Browser dieselbe Gmail-Adresse wählen und den Lesezugriff erlauben.
+
+Ihre Adresse wird gespeichert. Weitere Postfächer können Sie über
+E-Mail-Konten verwalten hinzufügen. Jedes Postfach wird einmal von seinem
+Inhaber über Google freigegeben. Ein Abruf durchsucht alle eingerichteten
+Postfächer für den gewählten Monat.
+
+Die Ausgabe liegt unter Dokumente/Documents > goco_invoice_collector > Belege,
+im gewählten Monatsordner, zum Beispiel 2026-10 für Oktober 2026.
+Darunter werden die PDFs nach Unternehmen und Dienst geordnet.
+Der tatsächliche Pfad wird vor jedem Abruf angezeigt. Belegordner öffnen zeigt
+die gespeicherten Dateien. Erneute Abrufe erkennen bereits gespeicherte PDFs.
+
+Die Einrichtung bleibt bei Updates im persönlichen Benutzerprofil erhalten.
+Neue Pakete in einen neuen Ordner entpacken und dort starten.
+Bitte keine lokale Konfiguration, OAuth-Datei, Anmeldung oder Belege weitergeben.
+
+Im Google-OAuth-Testmodus muss jede verwendete Adresse unter Test users
+eingetragen sein. Fehlt die OAuth-Datei, zeigt das Programm den erwarteten
+Speicherort. Eine unter Konfiguration abgelegte Datei wird beim nächsten
+Start in das persönliche Profil übernommen, wenn dort noch keine vorliegt.
+
+Der Katalog enthält 39 Dienste und zwei Firmenkonten für unklare Dienste.
+Ein Suchkonto bestätigt noch keinen erfolgreichen Portaldownload.
+Unklare Dienste werden beim erkannten Unternehmen gesammelt. Bildscans ohne
+Text benötigen noch OCR.
+
+Mac mit Apple Silicon
+Starter: Rechnungsabruf starten.command
+ZIP im Finder per Doppelklick entpacken. Der Starter öffnet ein Terminalfenster.
+Wird der bekannte Starter von macOS blockiert, unter Systemeinstellungen >
+Datenschutz & Sicherheit die Meldung zu diesem Starter prüfen und gegebenenfalls
+Dennoch öffnen wählen. Nach der Freigabe den Start bestätigen.
+Zugriff auf Dokumente für die lokale Ablage erlauben, falls macOS danach fragt.
+Die Einrichtung liegt unter ~/Library/Application Support/goco_invoice_collector.
+Google-Anmeldungen liegen im macOS-Schlüsselbund.
+Der tatsächliche Start dieses Paketstands auf einem Mac muss noch geprüft werden.
+
+
+Übersprungene Dateien
+Nach dem Ergebnis finden Sie die Liste Übersprungene Dateien und E-Mails.
+Dort stehen Dateiname, Postfach, Betreff, Absender und ein verständlicher Grund.
+Über den Gmail-Verweis können Sie die Nachricht im passenden Konto prüfen.
+
+
+Falls die Anmeldung für ein Postfach fehlschlägt, zeigt das Tool dessen Adresse
+und einen nächsten Schritt. Die anderen Postfächer werden weiter abgerufen.
+Nach der Korrektur können Sie denselben Monat erneut starten.
+
+
+Dauert die PDF-Auswertung länger als zehn Sekunden, wird sie für diese Datei
+beendet. Unter PDF-Auswertung zur Prüfung sehen Sie Dateiname und E-Mail-Bezug.
+Die weiteren Belege werden verarbeitet. Prüfen Sie die betreffende Datei
+manuell aus der Original-E-Mail.
+
+Monatsauswahl und Weiterleitungen
+Es stehen die letzten zwölf abgeschlossenen Monate einzeln zur Auswahl.
+Nach einem Abruf führt die vorausgewählte Option Hauptmenü mit Enter zurück
+zur Monatsauswahl. Belegordner öffnen und Beenden bleiben verfügbar.
+PDF-Belege mit erkennbarem Dienstnamen oder bekanntem Dateinamensmuster werden
+auch bei Weiterleitungen gefunden, unabhängig vom Absender. Dies gilt auch
+für Konten mit zusätzlichen Absenderregeln. Unklare Zuordnungen bleiben Prüffälle.

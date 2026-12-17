@@ -1,0 +1,174 @@
+goco invoice collector 0.2.0 für Windows
+
+Das Programm sammelt Rechnungs-PDFs aus Gmail und einem freigegebenen
+Google-Drive-Ordner, legt sie nach Dienst geordnet ab, gleicht sie mit
+Kreditkartenabrechnungen ab und erstellt ZIP-Dateien für Monat oder Jahr.
+Python, Git oder andere Entwicklungswerkzeuge werden nicht benötigt.
+
+
+1. Installation
+- ZIP mit Rechtsklick > Alle extrahieren in einen eigenen Ordner entpacken,
+  zum Beispiel C:\goco. Nicht direkt aus dem ZIP starten.
+- Starter: goco invoice.exe (Doppelklick).
+- Befehlszeile: goco.cmd im selben Ordner (siehe Abschnitt 8).
+- Das Programm ist nicht signiert. Zeigt Windows eine Schutzmeldung, die
+  Herkunft des Pakets prüfen und dann „Weitere Informationen > Trotzdem
+  ausführen“ wählen.
+
+
+2. Google einmalig vorbereiten (nicht automatisierbar)
+1. In der Google Cloud Console ein Projekt anlegen.
+2. „Gmail API“ und, für Drive, „Google Drive API“ aktivieren.
+3. OAuth-Zustimmungsbildschirm einrichten mit den Bereichen
+   gmail.readonly und drive.readonly. Für ein Google-Workspace-Konto die
+   Zielgruppe „Intern“ wählen; sonst jede verwendete Adresse unter
+   „Testnutzer“ eintragen (im Testmodus läuft die Anmeldung nach 7 Tagen ab).
+4. Einen OAuth-Client vom Typ „Desktop-App“ erstellen und die JSON-Datei
+   herunterladen.
+5. Die heruntergeladene JSON-Datei beim ersten Start im Programm auswählen.
+   Sie wird in das persönliche Profil übernommen. Keine Datei muss umbenannt
+   und keine Konfiguration von Hand bearbeitet werden.
+
+
+3. Erster Start
+1. goco invoice.exe doppelklicken. Die GOCO-Oberfläche öffnet sich.
+2. In der Einrichtung Gmail-Adresse, OAuth-Datei und Belegordner auswählen.
+   Optional den freigegebenen Drive-Ordnerlink einfügen und speichern.
+3. Unter Einstellungen Gmail und bei Bedarf Drive anmelden. Der Browser
+   fragt nach dem Lesezugriff; dort das gewünschte Google-Konto wählen.
+   Ob Gmail und Drive erreichbar sind, prüft der nächste „Belege abrufen“.
+4. In der internen Ausgabe ist die Zuordnung VA/VL/Admin schon enthalten;
+   sonst Nutzer einrichten (siehe unten), damit Zahlungen erscheinen.
+Einstellungen zeigt nur: Hell/Dunkel, das Gmail-Konto, den Drive-Ordnerlink
+und – nur für Admin – die Person VA oder VL.
+
+Nutzer VA, VL und Admin
+Das Programm erkennt anhand der angemeldeten Gmail-Adresse, wer arbeitet.
+VA und VL sehen nur die eigene Kreditkarte, die Belege aus dem eigenen
+Kartenordner in Drive und ihr eigenes Gmail. Admin wählt unter Einstellungen
+die Person VA oder VL; über der Zahlungstabelle steht dann z. B. „Person VA“.
+Oben rechts steht immer die angemeldete Gmail-Adresse und der Zeitraum.
+Gmail bleibt dabei das Gmail von Admin. Karte, Drive-Ordner, Abgleich und ZIP
+gelten für die gewählte Person; die Auswahl bleibt nach dem Neustart erhalten.
+Drive-Belege außerhalb der Kartenordner gehören keiner Person: Sie werden nicht
+abgeglichen und erscheinen bei Admin unter Prüffälle als „Person unklar“.
+Die interne Ausgabe bringt die fertige card_users.json mit und legt sie beim
+ersten Start an; eine vorhandene Datei bleibt bei Updates unverändert.
+Nur ohne interne Ausgabe von Hand einrichten:
+1. Die Vorlage Konfiguration\card_users.example.json aus dem Programmordner
+   nach %LOCALAPPDATA%\goco_invoice_collector kopieren (neben config.json)
+   und dort in card_users.json umbenennen.
+2. Die Datei mit dem Editor öffnen und VA_EMAIL_PLACEHOLDER und
+   VL_EMAIL_PLACEHOLDER durch die Gmail-Adressen von VA und VL ersetzen.
+   Ordnernamen und Kartenendungen nicht ändern.
+3. Programm neu starten. Oben rechts steht dann die Gmail-Adresse von VA bzw. VL.
+Fehlt die Datei oder steht noch ein Platzhalter darin, zeigt das Programm
+keine Zahlungen, sondern einen Hinweis. Belege, Abruf und Export gehen weiter.
+
+
+4. Google-Drive-Ordner einrichten
+Unter Einstellungen den freigegebenen Ordnerlink in das Drive-Feld einfügen
+und „Link speichern“ wählen. „Drive anmelden“ öffnet die Google-Freigabe.
+Ob der Ordner lesbar ist, prüft der nächste „Belege abrufen“.
+Das Programm liest nur diesen Ordner und seine Unterordner; es ändert und
+löscht nichts in Drive. Für ein abweichendes Drive-Konto bleibt der
+fortgeschrittene Befehl goco.cmd drive set-folder "<Link>" --account <Adresse>.
+
+
+5. Monats- und Jahresabruf
+Oben wählt man die Ansicht (Zahlungen, Rechnungen, Prüffälle, Export,
+Einstellungen), darunter Jahr und Monat oder „Ganzes Jahr“. Die Auswahl
+zeigt sofort die vorhandenen Daten; dabei wird nichts abgerufen.
+„Belege abrufen“ in Zahlungen startet Gmail und Drive gleichzeitig mit
+sichtbarem Fortschritt, holt dabei immer auch die Kreditkartenabrechnungen der
+Person (eine vorhandene lokale Abrechnung wird wiederverwendet, sonst aus
+Drive geladen) und gleicht danach neu ab. Vor dem Abruf zeigt das Programm
+keine Warnung zu fehlenden Abrechnungen. Wurde beim Abruf keine Abrechnung
+gefunden, steht über der Tabelle „Kreditkartenabrechnung für … fehlt“ mit
+„Abrechnung importieren“; schlug die Suche in Drive fehl, sagt der Hinweis das.
+Nach dem Import wird ohne neuen Abruf abgeglichen; „ⓘ Details“ nennt dann die
+Abrechnungsdatei mit den letzten vier Kartenziffern.
+Es zählt nur der gewählte Monat: Abruf, Belegliste, Abgleich und ZIP nutzen
+nur Belege dieses Monats, keine Vor- oder Folgemonate. Der Monat eines Belegs
+ist sein Monatsordner in Drive (z. B. 2026/10_26 oder 2026_10), sonst ein
+Monat im Dateinamen (z. B. Okt_2026, 2026-10-11), sonst der Eingang der E-Mail.
+Das Hochladedatum in Drive zählt nicht.
+Die Spalte „Belege“ zeigt, wie viele Belege des Dienstes es im Monat gibt und
+wo sie gefunden wurden (z. B. „4 Drive“). „–“ heißt: vollständig gesucht,
+nichts gefunden; „Abruf offen“ heißt: Gmail oder Drive wurde für den Monat
+nicht vollständig durchsucht.
+„ⓘ Details“ zeigt diese Regel und den Stand des Kartenabgleichs.
+Ein erneuter Abruf aktualisiert das Ergebnis des Monats.
+Erkannte Belege landen im Ordner ihres Dienstes; Originale bleiben erhalten.
+Unveränderte Drive-Dateien werden nicht erneut geladen.
+Befehlszeile unverändert: goco.cmd collect-period 2026-10 oder 2026.
+
+
+6. Kartenabgleich und Rechnungszuordnung
+Die Tabelle zeigt einzelne Zahlungen; Enter oder ein Klick öffnet Details,
+die vollständige Händlerbeschreibung und alle Belege des Dienstes im Monat
+zum Öffnen. Status: „Gefunden“ = mindestens ein Beleg des Dienstes in diesem
+Monat (mehrere Belege und abweichende Beträge sind in Ordnung); „Fehlt“ =
+vollständig gesucht, kein Beleg; „Abruf offen“ = noch nicht vollständig
+gesucht; „Nicht zugeordnet“ = Händler ist kein eingerichteter Dienst;
+„Zu prüfen“ = echte Unklarheit (mehrere Dienste möglich, Monat oder Person
+des Belegs unklar). „Gefunden“ bedeutet keinen Betragsabgleich je Zahlung.
+Eine genaue Zuordnung einer Zahlung zu einem Beleg ist optional: automatisch
+bei eindeutigem Gesamtbetrag, oder manuell. Sie lässt sich korrigieren oder
+entfernen; diese
+Entscheidungen bleiben nach dem Neustart gespeichert. „Kartenabgleich
+erneut prüfen“ unter Prüffälle sammelt keine Belege erneut. Der fortgeschrittene CLI-Bericht bleibt verfügbar.
+
+
+7. Fehlende Kreditkartenabrechnung
+Fehlt nach „Belege abrufen“ für eine Karte ein Zeitraum, steht
+„Kreditkartenabrechnung fehlt“ mit den letzten vier Kartenziffern da. Dann:
+- PDF in den Drive-Ordner legen (der nächste Abruf findet sie), oder
+- eine lokale Datei angeben, unter Prüffälle oder mit
+  goco.cmd reconcile-period 2026-10 --statement "<PDF>"
+- oder überspringen: der Abgleich bleibt als UNVOLLSTÄNDIG markiert.
+reconcile-period sammelt keine Belege neu. Ohne Abrechnung gelten Belege
+nicht als unbezahlt, sondern als „Zahlung nicht prüfbar“.
+Endet die Abrechnung einen Tag vor Monatsende, gehört dieser Tag zur
+nächsten Abrechnung; dafür erscheint keine Warnung.
+Eine Karte wird bis etwa 6 Monate nach ihrer letzten Abrechnung erwartet.
+Das ist eine Annahme, kein Nachweis, dass eine Karte noch aktiv ist.
+
+
+8. ZIP-Export
+Im Reiter Export „Belege als ZIP exportieren“ wählen, oder:
+  goco.cmd export-period 2026-10      (ohne neuen Abruf)
+  goco.cmd collect-period 2026-10 --zip
+Die ZIP-Datei liegt unter Belege\exports, z. B. Belege-2026-10.zip. Sie
+enthält jedes Original einmal, nach Anbieter und Dienst geordnet, aber keine
+Kreditkartenabrechnungen. LIESMICH.txt erklärt den Zeitraumbezug.
+Alle Befehle: goco.cmd --help
+
+
+9. Wo Ihre Daten liegen
+- Einstellungen, card_users.json, OAuth-Datei, Abrufstand:
+  %LOCALAPPDATA%\goco_invoice_collector
+- Belege, Kartenabrechnungen, ZIP-Dateien:
+  Dokumente\goco_invoice_collector\Belege
+- Google-Anmeldungen: Windows-Anmeldeinformationsverwaltung
+Der Belegordner wird bei der Einrichtung gewählt.
+Bitte keine Konfiguration, OAuth-Datei, Anmeldung oder Belege weitergeben.
+
+
+10. Update und Deinstallation
+Update: neues ZIP in einen neuen Ordner entpacken und dort starten, danach
+den alten Programmordner löschen. Einstellungen, Anmeldungen, Belege und
+Kartenabrechnungen bleiben erhalten, weil sie nicht im Programmordner liegen.
+Deinstallation: nur den Programmordner löschen. Ihre Belege und Einstellungen
+bleiben bewusst erhalten. Wer sie ebenfalls entfernen will, löscht die
+Ordner aus Abschnitt 9 selbst.
+
+
+11. Bekannte Grenzen
+- Bildscans ohne Text werden nicht gelesen (kein OCR); sie stehen zur Prüfung.
+- Kartenabgleich nur für BW-Bank/LBBW-CorporateWorld-Mastercard-PDFs,
+  keine Girokonto-Auszüge. Andere Rechnungsformate bleiben gegebenenfalls zur Prüfung.
+- Dauert die Auswertung einer PDF länger als zehn Sekunden, wird sie für
+  diese Datei abgebrochen und zur Prüfung vorgemerkt.
+- Der Katalog enthält 39 Dienste und zwei Firmenkonten für unklare Dienste.
+  Unklare Dienste werden beim erkannten Unternehmen gesammelt.

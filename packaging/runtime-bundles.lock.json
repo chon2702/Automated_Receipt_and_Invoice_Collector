@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "targets": {
+    "macos-arm64": {
+      "filename": "macos-arm64-runtime-e92e0f10773a63ef.zip",
+      "runtime_lock_sha256": "2ece2d4bea73ebd74e41abdfe85bc6647ed978226ce97d0aaab0e351a57c367e",
+      "sha256": "e92e0f10773a63ef21fec61f6ab5c5ad0bdddddd13655cca4096706312647ab1",
+      "size": 21943267
+    },
+    "windows": {
+      "filename": "windows-runtime-a15a938d972dfbfe.zip",
+      "launcher_sha256": "478d62b69a493643d4ec1e39fa51269ba9dace293b7e1e9647ae1118cd77fd72",
+      "launcher_source_sha256": "cc23fa0d463f7dbda7476e5c56332add2789035eb1c6afcebe4a6409f5784a4e",
+      "runtime_lock_sha256": "285cd7e155c9f425ff3e6a1d6c7f6229d6b4e746d867684c2bc6b36cacee8809",
+      "sha256": "a15a938d972dfbfe529fb408cb1805461f1d8d514ee674e02cb863bdea469fa4",
+      "size": 43638624
+    }
+  }
+}

@@ -15,6 +15,10 @@ class SourceRef:
     mailbox_id: str | None = None
     message_id: str | None = None
     attachment_id: str | None = None
+    # Document links from mail: a hash of the full URL and a redacted form without
+    # query string or token-like path segments. The full URL is never stored.
+    link_id: str | None = None
+    link: str | None = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,7 @@ class DocumentCandidate:
     rule_id: str | None = None
     expectation_id: str | None = None
     owner_id: str | None = None
+    service_unassigned: bool = False
 
 
 @dataclass
@@ -60,3 +65,4 @@ class StoredDocument:
     history: list[dict] = field(default_factory=list)
     conflict: bool = False
     schema_version: int = 1
+    service_unassigned: bool = False

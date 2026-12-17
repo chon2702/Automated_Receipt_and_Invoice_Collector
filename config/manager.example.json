@@ -3,7 +3,10 @@
   "storage_root": "manager/documents",
   "state_dir": "manager/state",
   "owners": [
-    {"id": "manager", "display_name": "MANAGER_NAME"}
+    {
+      "id": "manager",
+      "display_name": "MANAGER_NAME"
+    }
   ],
   "mailboxes": [
     {
@@ -13,30 +16,295 @@
       "secret_ref": "goco-manager-gmail"
     }
   ],
-  "account_defaults": {"owner_id": "manager", "collection": "gmail", "mailbox_id": "manager-gmail"},
-  "accounts": [
-    {"id": "anthropic-claude", "vendor_id": "anthropic", "product": "Claude", "search_aliases": ["Anthropic"]},
-    {"id": "aws", "vendor_id": "aws", "product": "AWS", "search_aliases": ["Amazon Web Services"]},
-    {"id": "atlassian", "vendor_id": "atlassian", "product": "Atlassian"},
-    {"id": "calendly", "vendor_id": "calendly", "product": "Calendly"},
-    {"id": "elevenlabs", "vendor_id": "elevenlabs", "product": "ElevenLabs"},
-    {"id": "github", "vendor_id": "github", "product": "GitHub"},
-    {"id": "hubspot", "vendor_id": "hubspot", "product": "HubSpot"},
-    {"id": "joan-visionect", "vendor_id": "visionect", "product": "Joan / Visionect", "search_aliases": ["Visionect"]},
-    {"id": "leadinfo", "vendor_id": "leadinfo", "product": "Leadinfo"},
-    {"id": "linkedin-ads", "vendor_id": "linkedin", "product": "LinkedIn Ads", "search_aliases": ["LinkedIn"]},
-    {"id": "make-celonis", "vendor_id": "make", "product": "Make / Celonis", "search_aliases": ["Make.com", "Celonis"]},
-    {"id": "microsoft-365", "vendor_id": "microsoft", "product": "Microsoft 365", "search_aliases": ["Microsoft"]},
-    {"id": "motion", "vendor_id": "motion", "product": "Motion"},
-    {"id": "netcup", "vendor_id": "netcup", "product": "netcup"},
-    {"id": "prm-parking", "vendor_id": "prm", "product": "ParkRaum-Management PRM", "search_aliases": ["ParkRaum-Management"]},
-    {"id": "plaud", "vendor_id": "plaud", "product": "PLAUD"},
-    {"id": "rapidmail", "vendor_id": "rapidmail", "product": "rapidmail"},
-    {"id": "sonarcloud", "vendor_id": "sonar", "product": "SonarCloud", "search_aliases": ["SonarSource"]},
-    {"id": "t3n", "vendor_id": "t3n", "product": "t3n"},
-    {"id": "voiceflow", "vendor_id": "voiceflow", "product": "Voiceflow"},
-    {"id": "webflow", "vendor_id": "webflow", "product": "Webflow"}
-  ],
+  "account_defaults": {
+    "owner_id": "manager",
+    "collection": "gmail",
+    "mailbox_id": "manager-gmail"
+  },
   "rules": [],
-  "expectations": []
+  "expectations": [],
+  "persistent_profile": true,
+  "accounts": [
+    {
+      "id": "anthropic-claude",
+      "vendor_id": "anthropic",
+      "product": "Claude",
+      "search_aliases": [
+        "Anthropic"
+      ]
+    },
+    {
+      "id": "aws",
+      "vendor_id": "aws",
+      "product": "AWS",
+      "search_aliases": [
+        "Amazon Web Services"
+      ]
+    },
+    {
+      "id": "atlassian",
+      "vendor_id": "atlassian",
+      "product": "Atlassian"
+    },
+    {
+      "id": "calendly",
+      "vendor_id": "calendly",
+      "product": "Calendly"
+    },
+    {
+      "id": "elevenlabs",
+      "vendor_id": "elevenlabs",
+      "product": "ElevenLabs"
+    },
+    {
+      "id": "github",
+      "vendor_id": "github",
+      "product": "GitHub"
+    },
+    {
+      "id": "hubspot",
+      "vendor_id": "hubspot",
+      "product": "HubSpot"
+    },
+    {
+      "id": "joan-visionect",
+      "vendor_id": "visionect",
+      "product": "Joan / Visionect",
+      "search_aliases": [
+        "Visionect"
+      ]
+    },
+    {
+      "id": "leadinfo",
+      "vendor_id": "leadinfo",
+      "product": "Leadinfo"
+    },
+    {
+      "id": "linkedin-ads",
+      "vendor_id": "linkedin",
+      "product": "LinkedIn Ads",
+      "search_aliases": [
+        "LinkedIn"
+      ]
+    },
+    {
+      "id": "make-celonis",
+      "vendor_id": "make",
+      "product": "Make / Celonis",
+      "search_aliases": [
+        "Make.com",
+        "Celonis"
+      ]
+    },
+    {
+      "id": "microsoft-365",
+      "vendor_id": "microsoft",
+      "product": "Microsoft 365",
+      "search_aliases": [
+        "Microsoft"
+      ]
+    },
+    {
+      "id": "miro",
+      "vendor_id": "miro",
+      "product": "Miro"
+    },
+    {
+      "id": "motion",
+      "vendor_id": "motion",
+      "product": "Motion"
+    },
+    {
+      "id": "netcup",
+      "vendor_id": "netcup",
+      "product": "netcup"
+    },
+    {
+      "id": "prm-parking",
+      "vendor_id": "prm",
+      "product": "ParkRaum-Management PRM",
+      "search_aliases": [
+        "ParkRaum-Management"
+      ]
+    },
+    {
+      "id": "plaud",
+      "vendor_id": "plaud",
+      "product": "PLAUD"
+    },
+    {
+      "id": "rapidmail",
+      "vendor_id": "rapidmail",
+      "product": "rapidmail"
+    },
+    {
+      "id": "sonarcloud",
+      "vendor_id": "sonar",
+      "product": "SonarCloud",
+      "search_aliases": [
+        "SonarSource"
+      ]
+    },
+    {
+      "id": "t3n",
+      "vendor_id": "t3n",
+      "product": "t3n"
+    },
+    {
+      "id": "voiceflow",
+      "vendor_id": "voiceflow",
+      "product": "Voiceflow"
+    },
+    {
+      "id": "webflow",
+      "vendor_id": "webflow",
+      "product": "Webflow"
+    },
+    {
+      "id": "google-workspace",
+      "vendor_id": "google",
+      "product": "Google Workspace",
+      "company_names": [
+        "Google"
+      ],
+      "search_aliases": [
+        "Workspace",
+        "Google Suite",
+        "G Suite"
+      ]
+    },
+    {
+      "id": "google-cloud",
+      "vendor_id": "google",
+      "product": "Google Cloud / Gemini",
+      "company_names": [
+        "Google"
+      ],
+      "search_aliases": [
+        "Google Cloud",
+        "Gemini API",
+        "AI Studio"
+      ]
+    },
+    {
+      "id": "google-ads",
+      "vendor_id": "google",
+      "product": "Google Ads",
+      "company_names": [
+        "Google"
+      ]
+    },
+    {
+      "id": "microsoft-azure",
+      "vendor_id": "microsoft",
+      "product": "Microsoft Azure",
+      "company_names": [
+        "Microsoft"
+      ],
+      "search_aliases": [
+        "Azure"
+      ]
+    },
+    {
+      "id": "microsoft-ads",
+      "vendor_id": "microsoft",
+      "product": "Microsoft Ads",
+      "company_names": [
+        "Microsoft"
+      ],
+      "search_aliases": [
+        "Microsoft Advertising",
+        "Bing Ads"
+      ]
+    },
+    {
+      "id": "google-unassigned",
+      "vendor_id": "google",
+      "product": "Google",
+      "company_names": [
+        "Google"
+      ],
+      "company_only": true
+    },
+    {
+      "id": "microsoft-unassigned",
+      "vendor_id": "microsoft",
+      "product": "Microsoft",
+      "company_names": [
+        "Microsoft"
+      ],
+      "company_only": true
+    },
+    {
+      "id": "figma",
+      "vendor_id": "figma",
+      "product": "Figma"
+    },
+    {
+      "id": "surveymonkey",
+      "vendor_id": "surveymonkey",
+      "product": "SurveyMonkey"
+    },
+    {
+      "id": "canva",
+      "vendor_id": "canva",
+      "product": "Canva"
+    },
+    {
+      "id": "meta-ads",
+      "vendor_id": "meta",
+      "product": "Meta / Facebook Ads",
+      "search_aliases": [
+        "Meta Ads",
+        "Facebook Ads"
+      ]
+    },
+    {
+      "id": "adobe",
+      "vendor_id": "adobe",
+      "product": "Adobe"
+    },
+    {
+      "id": "jetbrains",
+      "vendor_id": "jetbrains",
+      "product": "JetBrains",
+      "search_aliases": [
+        "Jet Brains"
+      ]
+    },
+    {
+      "id": "craft-docs",
+      "vendor_id": "craft",
+      "product": "Craft Docs"
+    },
+    {
+      "id": "freepik",
+      "vendor_id": "freepik",
+      "product": "Freepik"
+    },
+    {
+      "id": "godaddy",
+      "vendor_id": "godaddy",
+      "product": "GoDaddy"
+    },
+    {
+      "id": "hostinger",
+      "vendor_id": "hostinger",
+      "product": "Hostinger"
+    },
+    {
+      "id": "nubigon",
+      "vendor_id": "nubigon",
+      "product": "NUBIGON / FastSpring",
+      "search_aliases": [
+        "Nubigon",
+        "FastSpring"
+      ]
+    },
+    {
+      "id": "sprinto",
+      "vendor_id": "sprinto",
+      "product": "Sprinto"
+    }
+  ]
 }

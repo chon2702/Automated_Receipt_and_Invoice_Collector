@@ -1,3 +1,4 @@
+from pdf_fixtures import valid_pdf
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -43,7 +44,10 @@ def test_rerun_and_dry_run_no_mutation(config_file):
     store=DocumentStore(cfg.storage_root,Index(cfg.state_dir/'index.sqlite3'))
     class FilteredClient(Client):
         def list_messages(self, query, page_token=None):
-            assert 'has:attachment filename:pdf' in query and '"Example Vendor"' in query
+            # PDF attachments, or invoice words for mails that only carry a document link.
+            assert ('has:attachment filename:pdf' in query or ' invoice ' in query)
+            assert '"Example Vendor"' in query or query.endswith('has:attachment filename:pdf')
+            assert 'from:' not in query
             return super().list_messages(query, page_token)
 
     runner=Runner(cfg,{'mail':FilteredClient()},store)
@@ -82,7 +86,7 @@ def test_failed_mailbox_retains_success_and_no_complete_coverage(config_file):
 
 def test_cli_import_verify_status_rebuild(config_file,tmp_path,capsys):
     from goco.view.cli import main
-    file=tmp_path/'invoice.pdf';file.write_bytes(b'%PDF-1.7 original')
+    file=tmp_path/'invoice.pdf';file.write_bytes(valid_pdf(b'%PDF-1.7 original'))
     base=['--config',str(config_file)]
     assert main(base+['import',str(file),'--account','sample','--type','invoice'])==0
     payload=json.loads(capsys.readouterr().out)

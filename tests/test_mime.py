@@ -1,8 +1,9 @@
+from pdf_fixtures import valid_pdf,receipt_pdf
 import base64
 import pytest
 
 
-def message(data=b'%PDF-1.7 example',accounts_subject='Invoice',received=1790805600000):
+def message(data=receipt_pdf(b'%PDF-1.7 example'),accounts_subject='Invoice',received=1790805600000):
     return {'id':'m1','internalDate':str(received),'payload':{'mimeType':'multipart/mixed','headers':[{'name':'From','value':'Example Vendor Billing <billing@example.test>'},{'name':'To','value':'finance@example.test'},{'name':'Subject','value':accounts_subject}], 'parts':[{'mimeType':'multipart/mixed','parts':[{'filename':'../../invoice.pdf','mimeType':'application/pdf','body':{'data':base64.urlsafe_b64encode(data).decode(),'size':len(data)},'partId':'2.1'}]}]}}
 
 
@@ -16,7 +17,7 @@ def test_nested_mime_preserves_original_and_unknown_metadata():
     msg=normalize_message(message())
     decision=match_rules(msg,[rule()])
     candidates=extract_candidates(msg,decision,lambda *_: pytest.fail('inline attachment should not need a fetch'),{'a':{'id':'a','vendor_id':'vendor','owner_id':'person1'}},'mail')
-    assert candidates[0].content==b'%PDF-1.7 example'
+    assert candidates[0].content==receipt_pdf(b'%PDF-1.7 example')
     assert candidates[0].metadata.period_start is None
     assert candidates[0].source.message_id=='m1'
 

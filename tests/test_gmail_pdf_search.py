@@ -1,3 +1,4 @@
+from pdf_fixtures import valid_pdf,receipt_pdf
 """Name-based Gmail PDF search: configuration, search, per-PDF decisions and CLI output."""
 
 import base64
@@ -67,7 +68,6 @@ def test_link_notice_rule_is_kept_next_to_name_search(config_file):
 
 @pytest.mark.parametrize('accounts, rules, message', [
     ([gmail_account('a', 'Vendor')], [link_rule('a', purpose='attachments')], r'purpose: must be link_notice'),
-    ([gmail_account('a', 'Vendor', ['Alias'])], [link_rule('a')], r'link_notice accounts do not use the PDF name search'),
     ([dict(gmail_account('a', 'Vendor', ['Alias']), collection='manual')], [], r'search aliases require gmail'),
     ([gmail_account('a', 'Vendor', ['say "hi"'])], [], r'search_aliases: expected a vendor search name'),
     ([gmail_account('a', 'Vendor', ['x'])], [], r'search_aliases: expected a vendor search name'),
@@ -89,7 +89,7 @@ def b64(data):
     return base64.urlsafe_b64encode(data).decode()
 
 
-def pdf_part(filename, data=b'%PDF-1.7 synthetic', part_id=None, attachment_id=None):
+def pdf_part(filename, data=valid_pdf(b'%PDF-1.7 synthetic'), part_id=None, attachment_id=None):
     part = {'filename': filename, 'mimeType': 'application/pdf', 'partId': part_id or filename,
             'body': {'size': len(data)}}
     if attachment_id:
@@ -120,19 +120,19 @@ ACCOUNTS = [
 
 ANTHROPIC = raw_message(
     'claude-oct', 'Anthropic, PBC <invoice+statements@mail.anthropic.com>', 'Your receipt from Anthropic, PBC #2955-7394-3842',
-    [pdf_part('Invoice-6XL5CWJJ-0008.pdf', b'%PDF-1.7 invoice', attachment_id='att-invoice'),
-     pdf_part('Receipt-2955-7394-3842.pdf', b'%PDF-1.7 receipt', attachment_id='att-receipt')],
+    [pdf_part('Invoice-6XL5CWJJ-0008.pdf', receipt_pdf(b'%PDF-1.7 invoice',issuer='Anthropic',kind='Invoice'), attachment_id='att-invoice'),
+     pdf_part('Receipt-2955-7394-3842.pdf', receipt_pdf(b'%PDF-1.7 receipt',issuer='Anthropic',kind='Receipt'), attachment_id='att-receipt')],
     text='Thanks for your payment. Make sure to keep this receipt.')
 STRIPE = raw_message(
     'stripe', 'Stripe <invoice+statements@stripe.com>', 'Your receipt #1234-5678',
-    [pdf_part('Invoice-4F2A.pdf', b'%PDF-1.7 stripe invoice')],
+    [pdf_part('Invoice-4F2A.pdf', receipt_pdf(b'%PDF-1.7 stripe invoice',issuer='Voiceflow',kind='Invoice'))],
     html='<p>Receipt from <b>Voiceflow</b> Inc.</p><style>.webflow{}</style>')
 SUPPORT = raw_message(
     'support', 'Anthropic Support <support@anthropic.com>', 'Re: Your question about API usage',
-    [pdf_part('usage-report.pdf', b'%PDF-1.7 report')], text='Hi, the usage report you asked for is attached.')
+    [pdf_part('usage-report.pdf', valid_pdf(b'%PDF-1.7 report'))], text='Hi, the usage report you asked for is attached.')
 AMBIGUOUS = raw_message(
     'ambiguous', 'Billing Agent <billing@agent.example>', 'Invoices for Voiceflow and Webflow',
-    [pdf_part('invoice-october.pdf', b'%PDF-1.7 combined')])
+    [pdf_part('invoice-october.pdf', receipt_pdf(b'%PDF-1.7 combined',issuer='Voiceflow and Webflow',kind='Invoice'))])
 
 
 def decisions(raw, accounts=ACCOUNTS):
@@ -221,7 +221,7 @@ def test_name_matching_handles_case_domains_and_separators():
 LINK_NOTICE = raw_message(
     'ads-notice', 'Google Ads <ads-noreply@google.com>', 'Your Google Ads billing documents are available', [],
     text='Download your invoice in the billing portal.')
-UNRELATED = raw_message('other', 'Someone <a@b.example>', 'Invoice', [pdf_part('invoice.pdf', b'%PDF-1.7 other')])
+UNRELATED = raw_message('other', 'Someone <a@b.example>', 'Invoice', [pdf_part('invoice.pdf', receipt_pdf(b'%PDF-1.7 other',issuer='Hiking Club',kind='Weekend itinerary'))])
 
 
 class FakeGmail:
@@ -255,7 +255,7 @@ class FakeGmail:
         self.downloads.append((message_id, attachment_id))
         for part in self.messages[message_id]['payload']['parts']:
             if part.get('body', {}).get('attachmentId') == attachment_id:
-                return b'%PDF-1.7 ' + part['filename'].split('-')[0].lower().encode()
+                return receipt_pdf(b'%PDF-1.7 ' + part['filename'].split('-')[0].lower().encode(),issuer='Anthropic',kind=part['filename'].split('-')[0])
         raise AssertionError('unknown attachment')
 
 
@@ -312,7 +312,7 @@ def test_collect_saves_each_pdf_with_its_type_and_reruns_as_duplicates(config_fi
         ('voiceflow', 'invoice', 'Invoice-4F2A.pdf'),
     }
     receipt = documents[('anthropic-claude', 'receipt', 'Receipt-2955-7394-3842.pdf')]
-    assert (store.root / receipt.original_path).read_bytes() == b'%PDF-1.7 receipt'
+    assert (store.root / receipt.original_path).read_bytes() == receipt_pdf(b'%PDF-1.7 receipt',issuer='Anthropic',kind='Receipt')
     assert receipt.sources[0]['message_id'] == 'claude-oct' and receipt.sources[0]['attachment_id'] == 'att-receipt'
     assert not [d for d in client.downloads if d[0] in ('support', 'ambiguous', 'other')]
 
@@ -335,10 +335,14 @@ def test_selected_account_query_uses_its_names_but_detects_ambiguity_with_all(co
     client = FakeGmail([AMBIGUOUS, ANTHROPIC])
     runner, store = scenario_runner(config_file, client, link_account=False)
     summary = runner.collect(CollectRequest('2026-10', ('voiceflow',)))
-    query, = client.queries
-    assert '"Voiceflow"' in query and 'Webflow' not in query and 'Claude' not in query
+    attachment_query, link_query, broad_query = client.queries
+    assert 'has:attachment' in attachment_query and 'has:attachment' not in link_query
+    for query in (attachment_query,link_query):
+        assert '"Voiceflow"' in query and 'Webflow' not in query and 'Claude' not in query
+    assert broad_query.endswith('has:attachment filename:pdf') and 'from:' not in broad_query
     assert [(o['account_id'], o['reason']) for o in summary.outcomes] == [('voiceflow', 'ambiguous_vendor')]
-    assert client.downloads == [] and store.documents() == []
+    assert sorted(client.downloads)==[('claude-oct','att-invoice'),('claude-oct','att-receipt')]
+    assert store.documents()==[]
 
 
 def test_dry_run_reports_per_pdf_without_downloading_or_writing(config_file):
@@ -358,7 +362,7 @@ def test_dry_run_reports_per_pdf_without_downloading_or_writing(config_file):
 
 def test_inline_pdf_and_invalid_pdf_bytes(config_file):
     inline = raw_message('inline', 'Webflow <billing@webflow.com>', 'Receipt',
-                         [pdf_part('receipt.pdf', b'%PDF-1.7 inline'), pdf_part('invoice.pdf', b'<html>not a pdf</html>')])
+                         [pdf_part('receipt.pdf', receipt_pdf(b'%PDF-1.7 inline',issuer='Webflow',kind='Receipt')), pdf_part('invoice.pdf', b'<html>not a pdf</html>')])
     client = FakeGmail([inline])
     runner, store = scenario_runner(config_file, client, link_account=False)
     summary = runner.collect(CollectRequest('2026-10', ('webflow',)))
@@ -395,3 +399,8 @@ def test_cli_shows_per_vendor_results_and_separates_no_matches_from_failure(conf
     code, out = run_cli(config_file, capsys, '--account', 'make-celonis')
     assert code == 1
     assert 'make-celonis | FAILED (gmail_access_denied) | saved=0 (metadata review 0) duplicate=0 review=0 skipped=0' in out.splitlines()
+
+
+def test_link_notice_account_can_also_search_forwarded_pdf_aliases(config_file):
+    write_config(config_file, [gmail_account('a', 'Vendor', ['RecognizableVendor'])], [link_rule('a')])
+    assert load(config_file).accounts[0]['search_aliases'] == ['RecognizableVendor']

@@ -1,49 +1,62 @@
-# Gmail test for the VA and VL managers
+# Gmail einrichten und Belege abrufen
 
-`config/manager.example.json` is a compact template for one manager's Gmail mailbox. It has one owner, one mailbox and the 21 vendors with PDF attachments. `account_defaults` gives every vendor the same owner, `gmail` collection and mailbox, so each vendor line only needs `id`, `vendor_id`, `product` and, where useful, `search_aliases`.
+Die Windows- und Mac-Pakete enthalten denselben Anbieterkatalog mit 39 Diensten
+und zwei Firmenkonten für unklare Google- und Microsoft-Dienste. Ein eingetragenes
+Suchkonto bestätigt noch keinen erfolgreichen Portaldownload.
 
-## Prepare one copy per manager
+1. Das passende ZIP vollständig entpacken.
+2. Den eigenen Desktop-OAuth-Client in Google Cloud erstellen und als
+   Konfiguration/oauth-client.json neben config.json ablegen.
+3. Den Starter per Doppelklick öffnen. Beim ersten Start die eigene Gmail- oder
+   Google-Workspace-Adresse eingeben. Mit q kann die Einrichtung abgebrochen werden.
+4. Einen der letzten zwölf abgeschlossenen Monate wählen und den Abruf starten.
+5. Für jedes neue Postfach einmal im Browser das passende Google-Konto wählen und
+   den Lesezugriff bestätigen. Danach verwendet das Tool die gespeicherte Freigabe.
 
-Copy the template twice into the private folder:
+Die Adresse wird dauerhaft im persönlichen Benutzerprofil gespeichert:
+- Windows: %LOCALAPPDATA%/goco_invoice_collector/config.json
+- Mac: ~/Library/Application Support/goco_invoice_collector/config.json
 
-```powershell
-Copy-Item config\manager.example.json private\va.json
-Copy-Item config\manager.example.json private\vl.json
-```
+Die Monatsausgabe liegt unter ~/Documents/goco_invoice_collector/Belege/YYYY-MM.
+Der gewählte Abrufmonat bestimmt den Ordnernamen, nicht ein vermutetes Rechnungsdatum.
+Unternehmen und Dienste bilden die Unterordner. Gespeicherte Originale und Metadaten
+liegen weiterhin im internen documents-Archiv. Auch zuvor gespeicherte Duplikate
+werden beim erneuten Abruf in die Monatsausgabe übernommen. Der Starter zeigt
+den tatsächlichen Pfad vor dem Abruf an. Gmail-Tokens bleiben im Windows
+Credential Manager beziehungsweise macOS Keychain. Der Desktop-OAuth-Client wird
+beim Start separat aus dem Paket in das persönliche Profil kopiert, falls dort
+noch keiner vorliegt.
 
-In each copy, replace the placeholders. The examples are for VA; use `vl` in the VL copy.
+Unter E-Mail-Konten verwalten können weitere Postfächer hinzugefügt oder aus dem
+Abruf entfernt werden. Jedes zusätzliche Postfach erhält den ganzen Katalog und
+eine eigene Google-Freigabe. Ein Lauf durchsucht alle eingerichteten Postfächer;
+die Ergebniszeilen nennen bei mehreren Postfächern auch die jeweilige Adresse.
+Das letzte Postfach kann erst entfernt werden, wenn ein weiteres eingerichtet ist.
+Das Entfernen löscht keine Belege und widerruft keine Google-Freigabe. Wieder
+hinzugefügte Adressen behalten ihre internen Identitäten für die Duplikaterkennung.
 
-| Field | Placeholder | Fill in (VA) |
-|---|---|---|
-| `storage_root` / `state_dir` | `manager/documents`, `manager/state` | `va/documents`, `va/state` |
-| `owners[0].id` | `manager` | `va` |
-| `owners[0].display_name` | `MANAGER_NAME` | the manager's name |
-| `mailboxes[0].id` | `manager-gmail` | `va-gmail` |
-| `mailboxes[0].address` | `manager@example.test` | the manager's Gmail address |
-| `mailboxes[0].secret_ref` | `goco-manager-gmail` | `goco-va-gmail` |
-| `account_defaults.owner_id` | `manager` | `va` (same as `owners[0].id`) |
-| `account_defaults.mailbox_id` | `manager-gmail` | `va-gmail` (same as `mailboxes[0].id`) |
+Bei einem Update das neue ZIP in einen neuen Ordner entpacken. Die persönliche
+Konfiguration wird wiederverwendet; neu gelieferte Anbieter werden je Postfach
+ergänzt. Der Speicherordner für Belege und die vorhandenen Postfächer bleiben
+erhalten. Die CLI-Befehle collect und auth login mit einer ausdrücklich angegebenen
+privaten Konfiguration verwenden weiterhin diese Datei. Die persistente
+Einrichtung wird durch persistent_profile in der Startvorlage aktiviert.
 
-Then tailor `accounts` to the services this mailbox actually receives. Delete vendors that do not bill to this address, and add `search_aliases` where a vendor appears under another name. `oauth_client_file` stays `oauth-client.json`: the copies use the existing `private\oauth-client.json`.
+Im externen Google-OAuth-Testmodus muss jede zusätzliche Adresse als Testnutzer
+zugelassen sein. Jede Adresse muss ein tatsächlich erreichbares Gmail-Postfach
+besitzen und beim ersten Abruf selbst autorisiert werden.
 
-An account can still override a default, for example `"collection": "manual"` for a vendor without e-mail invoices. A manual or API account never receives the default mailbox. Check each copy:
 
-```powershell
-.\.venv\Scripts\goco.exe --config private\va.json config validate
-```
+Nach dem Abruf zeigt die Liste „Übersprungene Dateien und E-Mails“ pro Treffer
+den Dateinamen (falls vorhanden), Postfach, Betreff, Absender und Grund.
+Der Gmail-Verweis hilft, die Originalnachricht im berechtigten Konto zu prüfen.
+Die Angaben bleiben zusätzlich im lokalen Abrufprotokoll erhalten.
 
-Separate `storage_root`, `state_dir` and `secret_ref` values keep both managers' documents and Gmail logins apart, even on the same computer. The manager's Gmail address must be allowed to use the OAuth client. If its consent screen is in testing mode, add the address as a test user first.
 
-## The manager's two commands
-
-From the project folder on the manager's Windows computer (VA shown):
-
-```powershell
-.\.venv\Scripts\goco.exe --config private\va.json auth login --mailbox va-gmail
-.\.venv\Scripts\goco.exe --config private\va.json collect --all --month 2026-10 --dry-run
-```
-
-1. **Login** opens the browser for read-only Gmail consent. It checks that the signed-in account is the configured address, and stores the token in Windows Credential Manager.
-2. **Dry run** shows per vendor which PDFs would be stored, which would need review, and which accounts had no matches. It downloads no attachments and writes nothing. A dry run does not refresh the login, so run it soon after logging in; if it reports `LOGIN REQUIRED`, log in again.
-
-The real collection is the same command without `--dry-run`.
+Ein Anmeldefehler betrifft nur das jeweilige Postfach. Das Programm nennt dessen
+Adresse und den nächsten Schritt und verarbeitet die übrigen Konten weiter.
+Im Ergebnis stehen die betroffenen Anbieter mit dem konkreten Anmeldefehler;
+erfolgreiche Downloads der anderen Postfächer bleiben gespeichert. Nach der
+Korrektur denselben Monat erneut abrufen. Bereits vorhandene Belege werden erkannt.
+Ein Lauf mit mindestens einem fehlgeschlagenen Postfach endet mit Fehlerstatus.
+Strg+C bricht den gesamten Lauf bewusst ab.

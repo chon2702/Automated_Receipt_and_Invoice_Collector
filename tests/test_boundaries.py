@@ -1,3 +1,4 @@
+from pdf_fixtures import valid_pdf,receipt_pdf
 from dataclasses import replace
 from datetime import date
 import json
@@ -32,7 +33,7 @@ def test_verification_conflicts_do_not_mutate_existing_docs(tmp_path):
     from goco.models.persistence.index import Index
     store=DocumentStore(tmp_path/'docs',Index(tmp_path/'index.sqlite3'))
     first=store.ingest(candidate(invoice_id='INV-1'))
-    second=store.ingest(candidate(content=b'%PDF-1.7 other',invoice_id='INV-2'))
+    second=store.ingest(candidate(content=valid_pdf(b'%PDF-1.7 other'),invoice_id='INV-2'))
     before=(store.root/next(d for d in store.documents() if d.document_id==second.document_id).original_path).parent.joinpath('metadata.json').read_bytes()
     outcome=store.verify(second.document_id,dict(document_type='invoice',period_start='2026-10-01',period_end='2026-10-31',invoice_id='INV-1',reviewed_by='Operator'))
     assert outcome.reason=='business_key_conflict'
@@ -64,7 +65,7 @@ def test_month_boundary_and_multipage_collection(config_file):
             return {'messages':[{'id':'end'},{'id':'last'}]}
         def get_message(self,ident,metadata_only=False):
             time={'before':window.start_epoch-1,'start':window.start_epoch,'end':window.end_epoch,'last':window.end_epoch-1}[ident]
-            raw=message(data=b'%PDF-1.7 '+ident.encode(),received=time*1000);raw['id']=ident
+            raw=message(data=receipt_pdf(b'%PDF-1.7 '+ident.encode()),received=time*1000);raw['id']=ident
             return raw
     store=DocumentStore(cfg.storage_root,Index(cfg.state_dir/'index.sqlite3'))
     result=Runner(cfg,{'mail':Paged()},store).collect(CollectRequest('2026-10',('a',)))

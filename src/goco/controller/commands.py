@@ -21,6 +21,7 @@ class Context:
     config: AppConfig
     store: DocumentStore
     index: Index
+    card_user: object = None  # person from card_users.json; None: no mapping configured
 
     def expectation(self, expectation_id):
         if not expectation_id:
@@ -208,3 +209,217 @@ class RebuildIndex:
         with WriterLock(context.config.state_dir):
             result = context.index.rebuild(context.config.storage_root)
         return CommandResult(result)
+
+
+def _drive_mailbox(config, mailbox_id):
+    if mailbox_id:
+        return config.mailbox(mailbox_id)
+    if len(config.mailboxes) != 1:
+        raise ValueError('drive_mailbox_required')
+    return config.mailboxes[0]
+
+
+@dataclass(frozen=True)
+class SetDriveFolder:
+    """Save or change the Google Drive folder link of one mailbox account."""
+    link: str
+    mailbox_id: str | None = None
+    account: str | None = None
+
+    def execute(self, context):
+        import json
+        from goco.models.accounts.profiles import _save
+        from goco.models.integrations.drive import folder_id_from_link
+
+        folder_id = folder_id_from_link(self.link)
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        path = context.config.path
+        with WriterLock(context.config.state_dir):
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
+            row = next(box for box in data['mailboxes'] if box['id'] == mailbox['id'])
+            previous = row.get('drive_folder_url')
+            row['drive_folder_url'] = self.link.strip()
+            if self.account:
+                row['drive_account'] = self.account.strip()
+            _save(path, data)
+        return CommandResult({'mailbox_id': mailbox['id'], 'folder_id': folder_id, 'account': row.get('drive_account') or row['address'],
+                              'changed': previous is not None and previous != row['drive_folder_url']})
+
+
+@dataclass(frozen=True)
+class CollectPeriod:
+    """One collection for a month (YYYY-MM) or year (YYYY): Gmail and Google Drive concurrently.
+
+    No browser opens here; missing sign-ins are reported per source and the other source continues.
+    """
+    period: str
+    zip: bool = False
+
+    def execute(self, context):
+        from goco.controller.collect_period import PeriodCollector, period_months
+        from goco.controller.guided import connect_drive
+
+        config = context.config
+        period_months(self.period, config.timezone)
+        with WriterLock(config.state_dir):
+            drive_clients, drive_errors = connect_drive(config, interactive=False)
+            summary = PeriodCollector(config, context.store, drive_clients=drive_clients,
+                                      drive_errors=drive_errors, card_user=context.card_user).collect(self.period)
+            if self.zip:
+                summary.export = context.store.export_period_zip(self.period, summary.months,
+                                                                 month_of=receipt_month_of(config))
+        return CommandResult(summary, int(summary.failed))
+
+
+@dataclass(frozen=True)
+class ExportPeriod:
+    """ZIP of the receipts already collected for a month or year; nothing is downloaded."""
+    period: str
+
+    def execute(self, context):
+        from goco.controller.collect_period import period_months
+
+        months = period_months(self.period, context.config.timezone)
+        with WriterLock(context.config.state_dir):
+            return CommandResult(context.store.export_period_zip(self.period, months,
+                                                                 month_of=receipt_month_of(context.config)))
+
+
+def receipt_month_of(config):
+    """A receipt's own month for the ZIP (Drive month folder, month in the file name, e-mail month)."""
+    from goco.models.receipt_scope import drive_folders, receipt_month
+    paths = drive_folders(config)
+    return lambda doc, collected: receipt_month(doc, paths, collected)
+
+
+@dataclass(frozen=True)
+class DriveLogin:
+    mailbox_id: str | None = None
+
+    def execute(self, context):
+        from goco.models.integrations.mail.auth import DRIVE_READONLY, CredentialStore, login
+
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        with WriterLock(context.config.state_dir):
+            login(mailbox, CredentialStore(), scope=DRIVE_READONLY)
+        from goco.models.integrations.mail.auth import drive_account
+        return CommandResult({'mailbox_id': mailbox['id'], 'address': drive_account(mailbox)})
+
+
+@dataclass(frozen=True)
+class DriveCheck:
+    mailbox_id: str | None = None
+
+    def execute(self, context):
+        from goco.controller.drive import DriveCollector
+
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        return CommandResult(DriveCollector(context.config, context.store, mailbox['id']).check())
+
+
+@dataclass(frozen=True)
+class DriveCollect:
+    mailbox_id: str | None = None
+
+    def execute(self, context):
+        from goco.controller.drive import DriveCollector
+
+        mailbox = _drive_mailbox(context.config, self.mailbox_id)
+        with WriterLock(context.config.state_dir):
+            summary, stats = DriveCollector(context.config, context.store, mailbox['id'],
+                                            card_user=context.card_user).collect()
+        failed = any(item['outcome'] in ('failed', 'auth_required') for item in summary.outcomes)
+        return CommandResult({'summary': summary, 'stats': stats}, int(failed))
+
+
+@dataclass(frozen=True)
+class BankCheck:
+    """Card payments of a month or year compared with the collected receipts; no download."""
+    period: str
+    paths: tuple
+
+    def execute(self, context):
+        from goco.controller.collect_period import period_months
+        from goco.models import bank
+
+        months = period_months(self.period, context.config.timezone)
+        start, end = bank.month_range(months)
+        result = {'period': self.period, 'months': months, 'start': start, 'end': end, 'errors': []}
+        statements = []
+        for path in self.paths:
+            name = Path(path).name
+            try:
+                statements.append(bank.parse_statement(Path(path).read_bytes()))
+            except OSError:
+                result['errors'].append({'file': name, 'reason': 'unreadable'})
+            except bank.StatementError as error:
+                result['errors'].append({'file': name, 'reason': str(error)})
+        if result['errors']:
+            return CommandResult(result, 1)
+        try:
+            result.update(bank.reconcile(statements, context.store.period_receipts(months),
+                                         bank.provider_names(context.config.accounts), start, end))
+        except bank.StatementError as error:
+            result['errors'].append({'file': None, 'reason': str(error)})
+            return CommandResult(result, 1)
+        return CommandResult(result)
+
+
+@dataclass(frozen=True)
+class ReconcilePeriod:
+    """Card comparison again for a period; receipts are not collected again.
+
+    Optional local statement PDFs are validated and kept like Drive statements; with
+    rescan_drive only the Drive folder's Kreditkartenabrechnung files are looked at again.
+    """
+    period: str
+    paths: tuple = ()
+    rescan_drive: bool = False
+    card_user: object = None  # the identified person; None: every card
+
+    def execute(self, context):
+        from goco.controller.collect_period import period_months, reconcile_period, statement_discovery
+        from goco.controller.drive import STATEMENT_FOLDER, DriveCollector
+        from goco.models import bank
+        from goco.models.persistence.storage import atomic_bytes
+
+        config = context.config
+        months = period_months(self.period, config.timezone)
+        card_user = self.card_user if self.card_user is not None else context.card_user
+        provided, discovery = [], None
+        with WriterLock(config.state_dir):
+            if self.rescan_drive:
+                from goco.controller.guided import connect_drive
+                clients, errors = connect_drive(config, interactive=False)
+                entries = []
+                for mailbox in (m for m in config.mailboxes if m.get('drive_folder_url')):
+                    if mailbox['id'] in errors:
+                        provided.append({'file': None, 'status': 'drive_unavailable'})
+                        continue
+                    collector = DriveCollector(config, context.store, mailbox['id'], client=clients.get(mailbox['id']),
+                                               card_user=card_user)
+                    try:
+                        collector.collect(statements_only=True)
+                    except Exception:
+                        provided.append({'file': None, 'status': 'drive_unavailable'})
+                    entries.extend(collector.statements)
+                discovery = statement_discovery(entries)
+            for path in self.paths:
+                item = {'file': Path(path).name}
+                try:
+                    owner = None
+                    if card_user is not None:
+                        from goco.models.card_users import owns_card
+                        owner = lambda card: owns_card(card_user, card)
+                    statement, item['status'] = bank.keep_statement(
+                        context.store.root / STATEMENT_FOLDER, Path(path).read_bytes(), atomic_bytes, owner=owner)
+                    item.update(card=statement.card, start=statement.start, end=statement.end)
+                except OSError:
+                    item['status'] = 'unreadable'
+                except bank.StatementError as error:
+                    item['status'] = str(error)
+                provided.append(item)
+            result = reconcile_period(config, context.store, self.period, months, discovery, card_user)
+        result['provided'] = provided
+        rejected = any(item['status'] not in ('added', 'duplicate') for item in provided)
+        return CommandResult(result, int(rejected))

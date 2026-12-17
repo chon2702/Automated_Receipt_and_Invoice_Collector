@@ -224,3 +224,38 @@ def test_year_overview_reads_no_pdf_amounts(config_file, monkeypatch):
     monkeypatch.setattr(workflows, 'build_overview', spy)
     Workflows(config_file).overview('2026')
     assert seen == [''] and read == []  # the inventory needs no amounts
+
+
+def test_switching_month_never_shows_the_previous_months_rows_while_loading(config_file):
+    import threading
+    release, calls = threading.Event(), []
+
+    def loader(manual, progress):
+        calls.append(1)
+        if len(calls) > 1:
+            release.wait(10)  # the second month is still loading
+        return sample_overview()
+
+    async def scenario():
+        app = GocoApp(config_file, '2026-10', loader)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.1)
+            table = app.query_one('#table', DataTable)
+            assert table.row_count == 2 and not app.query_one('#loading').display
+            app.query_one('#period-month', Select).value = 11
+            for _ in range(50):
+                await pilot.pause(0.05)
+                if app.busy:
+                    break
+            # November is loading: October's rows, counts and notices are gone, a loading line shows.
+            assert app.busy and table.row_count == 0
+            assert app.query_one('#invoice-table', DataTable).row_count == 0
+            assert app.query_one('#review-table', DataTable).row_count == 0
+            assert app.query_one('#loading').display and 'November 2026' in str(app.query_one('#loading-text', Label).render())
+            assert app.query_one('#notice-bar').has_class('hidden')
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause(0.2)
+            assert table.row_count == 2 and not app.query_one('#loading').display
+    asyncio.run(scenario())

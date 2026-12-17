@@ -332,3 +332,41 @@ def test_manual_assignment_to_another_months_receipt_is_kept_but_no_evidence(con
     names = zipfile.ZipFile(after.export('2026-10')['path']).namelist()
     assert not any(september in n for n in names)
     assert after.assignments.load()[p.key]['document_id'] == september
+
+
+def test_stored_receipt_is_found_regardless_of_coverage_and_survives_a_failed_collection(
+        config_file, monkeypatch, tmp_path):
+    """Status precedence: an eligible stored receipt -> Gefunden, before Abruf offen and Fehlt."""
+    from types import SimpleNamespace as NS
+    two_people(config_file, monkeypatch, tmp_path, ['05.10.2026 06.10.2026 ANNUAL SUBSCRIPTION -82,64'], [])
+    flow = Workflows(config_file, signed_in_email=VA)
+    mailbox = flow.config.mailboxes[0]['id']
+    # Only in Drive, not yet collected: nothing local to show, the month was not searched.
+    assert flow.overview('2026-10').payments[0].status == OPEN
+    # Stored from VA's October folder; no amount match is needed and no collection has completed.
+    own = store_receipt(flow, 'google_drive', 'va-oct', mailbox_id=mailbox, attachment_id='f-va')
+    drive_state(flow, {'f-va': VA_OCT})
+    before = Workflows(config_file, signed_in_email=VA).overview('2026-10')
+    assert before.payments[0].status == FOUND and [i.document_id for i in before.payments[0].candidates] == [own]
+    # A later collection of the month fails: the receipt stays found, listed and openable.
+    monkeypatch.setattr('goco.controller.guided.connect_drive', lambda *a, **k: ({}, {}))
+    class Failing:
+        def __init__(self, *args, **kwargs): pass
+        def collect(self, period):
+            return NS(failed=True, sources={'gmail': NS(status='failed'), 'google_drive': NS(status='failed')})
+    monkeypatch.setattr('goco.controller.tui_workflows.PeriodCollector', Failing)
+    after_failure = Workflows(config_file, signed_in_email=VA)
+    after_failure.collect('2026-10')
+    assert after_failure.coverage()['2026-10'] is False
+    overview = after_failure.overview('2026-10')
+    assert overview.payments[0].status == FOUND
+    assert [i.document_id for i in overview.invoices] == [own] and overview.invoices[0].path.is_file()
+    # A complete search does not turn an existing receipt into "Fehlt" either.
+    flow.coverage_path.write_text(json.dumps({'schema_version': 1, 'config_sha256': flow.fingerprint,
+                                              'months': {'2026-10': True}, 'runs_sha256': flow.run_fingerprint(),
+                                              'sources': {'2026-10': {'gmail': True, 'google_drive': True}}}),
+                                  encoding='utf-8')
+    assert Workflows(config_file, signed_in_email=VA).overview('2026-10').payments[0].status == FOUND
+    # The other person never sees it; nor does it count in another month.
+    assert Workflows(config_file, signed_in_email=VL).overview('2026-10').invoices == []
+    assert Workflows(config_file, signed_in_email=VA).overview('2026-09').invoices == []

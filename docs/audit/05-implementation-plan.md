@@ -643,3 +643,10 @@ Accepted by the owner on 17 December 2026.
 Verification: full suite 964 passed, 1 skipped. Packaged test build on an isolated profile copy: startup and navigation left all profile and archive files unchanged; October collection 0 downloads with the statement found; year collection 0 statements and no reconciliation; personal year ZIPs VA 161, VL 48, 0 failures; real Windows Terminal rendering at 120×40 and 80×24.
 
 Open: real Windows mouse interaction (single click, double-click) was not verified because the desktop was locked; the double-click was only exercised with simulated Textual events. At 80×24 the payment table shows four rows and the settings need scrolling.
+
+## Month switch and existing receipts — 17 December 2026
+
+Accepted by the owner on 17 December 2026.
+
+- LinkedIn VA August 2026 (−82.64 €, card …8292) showed „Abruf offen“ because its Drive file (VA/2026/08_26, uploaded 16 December) had never been collected for VA; after one August collection on a profile copy it was „Gefunden“. The status precedence (stored eligible receipt → Gefunden, before Abruf offen and Fehlt) was already correct; a regression test now covers it, including a failed later collection.
+- Month switch: the first load of a month takes several seconds; during that time the table still showed the previous month's rows under the new month's header. The previous rows, counts and notices are now cleared immediately and a loading line names the new period. Stored results were identical on every visit and after a restart (profile copy, network blocked).

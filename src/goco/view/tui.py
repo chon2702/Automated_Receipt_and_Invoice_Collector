@@ -908,7 +908,19 @@ class GocoApp(App):
         export = self.screen_stack[0].query_one('#export-period', Select)
         export.set_options(options)
         export.value = value
+        self.clear_period_view()
         self.load()
+
+    def clear_period_view(self):
+        """While the new period loads, no row or status of the previous period stays on screen."""
+        screen = self.screen_stack[0]
+        for selector in ('#table', '#invoice-table', '#review-table'):
+            screen.query_one(selector, DataTable).clear()
+        screen.query_one('#counts', Label).update('')
+        screen.query_one('#notice-bar').add_class('hidden')
+        screen.query_one('#loading-text', Label).update(f'{period_label(self.period)} wird geladen …')
+        screen.query_one('#progress', ProgressBar).update(total=None, progress=0)
+        screen.query_one('#loading').display = True
 
     def update_title(self):
         email = getattr(self.overview, 'email', '') if self.overview else ''

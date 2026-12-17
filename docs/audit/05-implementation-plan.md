@@ -650,3 +650,12 @@ Accepted by the owner on 17 December 2026.
 
 - LinkedIn VA August 2026 (−82.64 €, card …8292) showed „Abruf offen“ because its Drive file (VA/2026/08_26, uploaded 16 December) had never been collected for VA; after one August collection on a profile copy it was „Gefunden“. The status precedence (stored eligible receipt → Gefunden, before Abruf offen and Fehlt) was already correct; a regression test now covers it, including a failed later collection.
 - Month switch: the first load of a month takes several seconds; during that time the table still showed the previous month's rows under the new month's header. The previous rows, counts and notices are now cleared immediately and a loading line names the new period. Stored results were identical on every visit and after a restart (profile copy, network blocked).
+
+## Archive-based receipt availability — 17 December 2026
+
+Accepted by the owner on 17 December 2026.
+
+- Root cause 1: reconciliation and personal ZIPs only saw receipts with a copy in a monthly collection folder; receipts stored by other runs (for example the early full Drive scan) were archived with correct person and month but invisible, and later runs skipped them as unchanged. Both now read the complete archive inventory (`DocumentStore.inventory()`); the month still comes from the Drive month folder, else the file name, else the e-mail month.
+- Root cause 2: a settled review classification blocked coverage of the whole period on the first run but not on repeat runs. Settled classifications no longer block; open cases block only their own month.
+- Offline audit of all 27 statement months for VA and VL on a copy of the production profile: 278 payments with an eligible archived receipt moved from „Abruf offen“ to „Gefunden“, no status got worse; 53 remain open (17 Drive files not yet collected, 33 without any file in the Drive month folder, 3 processed but no usable receipt).
+- Gmail: no e-mail date is stored; every Gmail receipt has exactly one month folder copy (filed under the e-mail month at collection). A Gmail receipt without copy and without a month in its name stays „Monat unklar“; no dates are invented.

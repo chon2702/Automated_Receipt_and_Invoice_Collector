@@ -169,16 +169,15 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
                                     latest is not None and gap_start > latest,
                                     billing_boundary(gap_start, gap_end, latest)))
 
-    # Receipts of the selected months, by each receipt's own month (Drive month folder, a month in
-    # the file name, the e-mail's month), whichever collection folder holds the copy.
+    # Receipts of the selected months from the whole archive, by each receipt's own month (Drive
+    # month folder, a month in the file name, the e-mail's month). A month folder copy is not
+    # required: receipts stored by any earlier run count as soon as their person and month are known.
     from goco.models.receipt_scope import drive_folders, receipt_month
     paths = drive_folders(config)
-    entries = store.period_files(store.month_names())[0]
-    collected = {}
-    for folder, _path, doc in entries:
-        collected.setdefault(doc.document_id, set()).add(folder.name)
+    entries = store.inventory()
+    collected = {doc.document_id: folders for folders, _name, doc in entries}
     invoices, by_sha, unknown_month = {}, {}, {}
-    for folder, path, doc in entries:
+    for _folders, _name, doc in entries:
         month = receipt_month(doc, paths, collected[doc.document_id])
         if month is None:
             if collected[doc.document_id] & set(months) and doc.document_id not in unknown_month:

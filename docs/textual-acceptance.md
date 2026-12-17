@@ -95,3 +95,7 @@ Accepted by the owner. Double-click opens receipt PDFs; single click selects onl
 ## Month switch and existing receipts — 17 December 2026
 
 Accepted by the owner. No stale rows during a period change (loading line instead). Stored receipts are found regardless of collection coverage and stay visible after a failed collection.
+
+## Archive-based receipt availability — 17 December 2026
+
+Accepted by the owner. Webflow VA August 2026 (both invoices) is „Gefunden“ at start without collection; month folder copies are no longer needed for reconciliation or ZIP export.

@@ -214,11 +214,10 @@ class DocumentStore:
         if month_of is None:
             entries, not_archived, found = self.period_files(months)
         else:
-            entries, not_archived, _ = self.period_files(self.month_names())
-            collected = {}
-            for folder, _path, doc in entries:
-                collected.setdefault(doc.document_id, set()).add(folder.name)
-            entries = [e for e in entries if month_of(e[2], collected[e[2].document_id]) in months]
+            # The whole archive, by each receipt's own month: not only receipts with a month folder copy.
+            not_archived = self.period_files(self.month_names())[1]
+            entries = [(None, name, doc) for collected, name, doc in self.inventory()
+                       if month_of(doc, collected) in months]
             found = sorted({month for month in months if (self.root / month).is_dir()})
         result = {'documents': 0, 'duplicates': 0, 'not_archived': not_archived, 'failed': 0, 'services': {},
                   'months': found}
@@ -238,7 +237,7 @@ class DocumentStore:
                 continue
             seen_ids.add(doc.document_id)
             seen_hashes.add(doc.sha256)
-            arcname = path.relative_to(folder).as_posix()
+            arcname = path if folder is None else path.relative_to(folder).as_posix()
             chosen.append((arcname, content))
             key = arcname.split('/')[0]
             result['services'][key] = result['services'].get(key, 0) + 1
@@ -288,6 +287,32 @@ class DocumentStore:
                 else:
                     entries.append((folder, path, doc))
         return entries, not_archived, found
+
+    def inventory(self):
+        """Every archived document once, with the collection month folders holding a copy of it.
+
+        Returns [(set of month folder names, ZIP path <vendor>/<service>/<file>, document)]. Unlike
+        period_files this does not depend on a month folder copy: a receipt stored by any earlier
+        run (a full Drive scan, another period's collection) is part of the inventory, and its
+        month comes from receipt_scope.receipt_month.
+        """
+        entries = self.period_files(self.month_names())[0]
+        folders, names = {}, {}
+        for folder, path, doc in entries:
+            folders.setdefault(doc.document_id, set()).add(folder.name)
+            names.setdefault(doc.document_id, path.relative_to(folder).as_posix())
+        result = []
+        for doc in self.documents():
+            name = names.get(doc.document_id) or self._month_relative(doc).as_posix()
+            result.append((folders.get(doc.document_id, set()), name, doc))
+        return result
+
+    @staticmethod
+    def _month_relative(doc):
+        """<vendor>/<service>/<file> as a month folder copy of this document is named."""
+        stem = re.sub(r'[^A-Za-z0-9._ -]', '_', Path(doc.original_filename).stem)[:40].strip(' .') or 'Beleg'
+        service = 'nicht-zugeordnet' if doc.service_unassigned else doc.account_id
+        return Path(doc.vendor_id) / service / (stem + '-' + doc.document_id + Path(doc.original_path).suffix)
 
     def period_receipts(self, months):
         """Collected receipts per provider for these collection months, each original once."""

@@ -370,3 +370,53 @@ def test_stored_receipt_is_found_regardless_of_coverage_and_survives_a_failed_co
     # The other person never sees it; nor does it count in another month.
     assert Workflows(config_file, signed_in_email=VL).overview('2026-10').invoices == []
     assert Workflows(config_file, signed_in_email=VA).overview('2026-09').invoices == []
+
+
+def test_archived_receipt_without_month_folder_copy_counts_and_is_exported(config_file, monkeypatch, tmp_path):
+    """Receipts stored by any earlier run (no copy in the month folder) are part of the inventory."""
+    import test_storage
+    two_people(config_file, monkeypatch, tmp_path, ['05.10.2026 06.10.2026 ANNUAL SUBSCRIPTION -10,00'], [])
+    flow = Workflows(config_file, signed_in_email=VA)
+    mailbox = flow.config.mailboxes[0]['id']
+    candidate = test_storage.DocumentCandidate(
+        'sample', 'sample', 'invoice', 'only-archived.pdf', test_storage.valid_pdf(b'%PDF-1.7 only-archived'),
+        test_storage.SourceRef('google_drive', 'only-archived', mailbox_id=mailbox, attachment_id='f-arch'),
+        test_storage.InvoiceMetadata())
+    own = flow.store.ingest(candidate).document_id  # archived, never copied into a month folder
+    drive_state(flow, {'f-arch': VA_OCT})
+    assert not (flow.store.root / '2026-10').exists()
+    overview = Workflows(config_file, signed_in_email=VA).overview('2026-10')
+    assert overview.payments[0].status == FOUND
+    assert [i.document_id for i in overview.payments[0].candidates] == [own]
+    assert Workflows(config_file, signed_in_email=VL).overview('2026-10').invoices == []  # still VA's only
+    assert Workflows(config_file, signed_in_email=VA).overview('2026-11').invoices == []  # still October only
+    result = Workflows(config_file, signed_in_email=VA).export('2026-10')
+    with zipfile.ZipFile(result['path']) as archive:
+        names = [n for n in archive.namelist() if n != 'LIESMICH.txt']
+    assert result['documents'] == 1 and len(names) == 1 and own in names[0] and names[0].startswith('sample/')
+
+
+def test_settled_review_files_never_leave_months_incomplete(config_file, monkeypatch):
+    """A first run and a repeat run judge the same files the same; an open case blocks its month only."""
+    from types import SimpleNamespace as NS
+    monkeypatch.setattr('goco.controller.guided.connect_drive', lambda *a, **k: ({}, {}))
+    gmail = [dict(account_id=a['id'], success=True, start_epoch=0, end_epoch=2**40)
+             for a in Workflows(config_file).config.accounts if a['collection'] == 'gmail']
+
+    def collector(outcomes):
+        class Collector:
+            def __init__(self, *args, **kwargs): pass
+            def collect(self, period):
+                return NS(failed=False, outcomes=outcomes, coverage=gmail,
+                          sources={'gmail': NS(status='completed'), 'google_drive': NS(status='completed', statements=[])})
+        return Collector
+    settled = dict(outcome='review_required', reason='ambiguous_vendor', document_id=None, details={'drive_month': '2026-03'})
+    open_case = dict(outcome='review_required', reason='invalid_document', document_id=None, details={'drive_month': '2026-05'})
+    flow = Workflows(config_file)
+    monkeypatch.setattr('goco.controller.tui_workflows.PeriodCollector', collector([settled]))
+    flow.collect('2026')
+    assert all(flow.coverage()[f'2026-{m:02d}'] is True for m in range(1, 13))
+    monkeypatch.setattr('goco.controller.tui_workflows.PeriodCollector', collector([settled, open_case]))
+    flow.collect('2026')
+    coverage = flow.coverage()
+    assert coverage['2026-05'] is False and coverage['2026-03'] is True and coverage['2026-04'] is True

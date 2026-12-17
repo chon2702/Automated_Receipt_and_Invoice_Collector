@@ -173,8 +173,15 @@ class Workflows:
                     progress=lambda box, count: progress(f'Gmail: {count} Nachrichten geprüft'),
                     drive_progress=lambda stats: progress('Drive: Dateien werden geprüft …')).collect(target)
                 source_ok = any(s.status == 'completed' for s in summary.sources.values())
-                unresolved = any(item['outcome'] in ('review_required', 'manual_required') and not item.get('document_id')
-                                 for item in getattr(summary, 'outcomes', []))
+                # A file still to be decided leaves its month incomplete. A settled classification
+                # (not a receipt, unclear provider ...) is final: a later run skips the unchanged
+                # file, so the first run must not judge the month differently. Without a known
+                # month the whole period stays incomplete.
+                from goco.controller.drive import FINAL_REASONS
+                unresolved = [item for item in getattr(summary, 'outcomes', [])
+                              if item['outcome'] in ('review_required', 'manual_required') and not item.get('document_id')
+                              and item.get('reason') not in FINAL_REASONS]
+                unresolved_months = {(item.get('details') or {}).get('drive_month') for item in unresolved}
                 accounts = [a['id'] for a in self.config.accounts if a['collection'] == 'gmail']
                 for month in covered:
                     window = parse_month(month, self.config.timezone)
@@ -182,7 +189,8 @@ class Workflows:
                         and item.get('start_epoch', window.start_epoch + 1) <= window.start_epoch
                         and item.get('end_epoch', 0) >= window.end_epoch
                         for item in getattr(summary, 'coverage', [])) for account in accounts)
-                    coverage[month] = bool(source_ok and not summary.failed and not unresolved and gmail_complete)
+                    open_here = None in unresolved_months or month in unresolved_months
+                    coverage[month] = bool(source_ok and not summary.failed and not open_here and gmail_complete)
                     # Per source: a failed source is "not searched", not "searched without result".
                     status = lambda name: getattr(summary.sources.get(name), 'status', 'not_configured')
                     sources[month] = {'gmail': bool(status('gmail') == 'completed' and gmail_complete),

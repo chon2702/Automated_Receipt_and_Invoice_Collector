@@ -82,26 +82,34 @@ sichtbarem Fortschritt, holt dabei immer auch die Kreditkartenabrechnungen der
 Person aus Drive und gleicht danach neu ab. Fehlt eine Abrechnung, steht über
 der Tabelle „Kreditkartenabrechnung für … fehlt“ mit „Abrechnung importieren“;
 nach dem Import wird ohne neuen Abruf abgeglichen.
-Die Spalte „Belege“ zeigt, wo der Beleg einer Zahlung gefunden wurde (Gmail,
-Drive, Import). „–“ heißt: vollständig gesucht, nichts Passendes; „Abruf offen“
-heißt: Gmail oder Drive wurde für den Zeitraum nicht vollständig durchsucht.
-Zur Belegzuordnung können Vor- und Folgemonat durchsucht werden.
-„ⓘ Details“ zeigt diesen Suchzeitraum und den Stand des Kartenabgleichs;
-der Suchzeitraum ist getrennt vom Zahlungs- und Exportzeitraum.
-Erfolgreich abgerufene Nachbarmonate werden nicht unnötig erneut gesammelt.
-Der gewählte Hauptzeitraum wird bei einem erneuten Abruf aktualisiert.
+Es zählt nur der gewählte Monat: Abruf, Belegliste, Abgleich und ZIP nutzen
+nur Belege dieses Monats, keine Vor- oder Folgemonate. Der Monat eines Belegs
+ist sein Monatsordner in Drive (z. B. 2026/10_26 oder 2026_10), sonst ein
+Monat im Dateinamen (z. B. Okt_2026, 2026-10-11), sonst der Eingang der E-Mail.
+Das Hochladedatum in Drive zählt nicht.
+Die Spalte „Belege“ zeigt, wie viele Belege des Dienstes es im Monat gibt und
+wo sie gefunden wurden (z. B. „4 Drive“). „–“ heißt: vollständig gesucht,
+nichts gefunden; „Abruf offen“ heißt: Gmail oder Drive wurde für den Monat
+nicht vollständig durchsucht.
+„ⓘ Details“ zeigt diese Regel und den Stand des Kartenabgleichs.
+Ein erneuter Abruf aktualisiert das Ergebnis des Monats.
 Erkannte Belege landen im Ordner ihres Dienstes; Originale bleiben erhalten.
-Unveränderte Drive-Dateien werden nicht erneut geladen. Der Abrufordner
-folgt dem E-Mail-Eingang bzw. Drive-Hochladedatum, nicht dem Rechnungsdatum.
+Unveränderte Drive-Dateien werden nicht erneut geladen.
 Befehlszeile unverändert: goco.cmd collect-period 2026-10 oder 2026.
 
 
 6. Kartenabgleich und Rechnungszuordnung
 Die Tabelle zeigt einzelne Zahlungen; Enter oder ein Klick öffnet Details,
-die vollständige Händlerbeschreibung und die Original-PDF. Eine automatische
-Zuordnung benötigt eindeutigen Gesamt-/Zahlungsbetrag, passende Währung,
-Anbieter und eine konfliktfreie Rechnung. Sonst bleibt der Fall zu prüfen.
-Rechnungen lassen sich manuell zuordnen, korrigieren oder entfernen; diese
+die vollständige Händlerbeschreibung und alle Belege des Dienstes im Monat
+zum Öffnen. Status: „Gefunden“ = mindestens ein Beleg des Dienstes in diesem
+Monat (mehrere Belege und abweichende Beträge sind in Ordnung); „Fehlt“ =
+vollständig gesucht, kein Beleg; „Abruf offen“ = noch nicht vollständig
+gesucht; „Nicht zugeordnet“ = Händler ist kein eingerichteter Dienst;
+„Zu prüfen“ = echte Unklarheit (mehrere Dienste möglich, Monat oder Person
+des Belegs unklar). „Gefunden“ bedeutet keinen Betragsabgleich je Zahlung.
+Eine genaue Zuordnung einer Zahlung zu einem Beleg ist optional: automatisch
+bei eindeutigem Gesamtbetrag, oder manuell. Sie lässt sich korrigieren oder
+entfernen; diese
 Entscheidungen bleiben nach dem Neustart gespeichert. „Kartenabgleich
 erneut prüfen“ unter Prüffälle sammelt keine Belege erneut. Der fortgeschrittene CLI-Bericht bleibt verfügbar.
 

@@ -178,8 +178,8 @@ def zip_summary_lines(result):
         lines.append(f"  {result['duplicates']} doppelte Einträge nur einmal aufgenommen")
     if result['failed']:
         lines.append(f"  {result['failed']} Originale nicht lesbar oder verändert – nicht aufgenommen")
-    lines.append('  Zeitraum nach E-Mail-Eingang bzw. Drive-Hochladen, nicht nach Rechnungsdatum; '
-                 'Dateien ohne Zeitangabe sind nicht enthalten.')
+    lines.append('  Monat nach Drive-Monatsordner, sonst Monat im Dateinamen, sonst E-Mail-Eingang; '
+                 'Belege mit unklarem Monat sind nicht enthalten.')
     return lines
 
 

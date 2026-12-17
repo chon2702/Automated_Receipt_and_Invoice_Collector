@@ -74,7 +74,7 @@ def test_month_year_and_whole_year_controls(config_file, size):
             await app.workers.wait_for_complete()
             await pilot.pause(0.05)
             assert app.period == '2026-09'
-            assert '2026-08 bis 2026-10' in app.scope_text()  # explained on demand via ⓘ Suchzeitraum
+            assert 'nur September 2026' in app.scope_text()  # only the selected month, explained via ⓘ Details
             app.query_one('#period-month', Select).value = 0
             await pilot.pause(0.1)
             await app.workers.wait_for_complete()

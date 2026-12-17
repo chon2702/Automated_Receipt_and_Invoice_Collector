@@ -128,6 +128,6 @@ def test_scope_details_on_demand(config_file):
     async def check(app, pilot, calls):
         app.query_one('#scope-info', Button).press()
         await pilot.pause(0.1)
-        assert any('Belegsuche: 2026-09 bis 2026-11' in str(n.message) and 'Kartenabgleich:' in str(n.message)
+        assert any('nur Oktober 2026' in str(n.message) and 'Kartenabgleich:' in str(n.message)
                    for n in app._notifications)  # search window and coverage details on demand
     run(config_file, (120, 40), check)

@@ -186,11 +186,21 @@ class DocumentStore:
         if details: details['metadata_review']=bool(conflict or candidate.service_unassigned or not metadata.get('verified') or candidate.document_type=='unknown')
         return CollectionOutcome(candidate.account_id,'review_required' if needs_review else 'saved',reason,ident,details=details)
 
-    def export_period_zip(self, period, months, include=None, label=None):
-        """include(doc) limits the ZIP to one person's receipts; label names the person in the file name."""
-        return self._export_period_zip(period, months, include, label)
+    def export_period_zip(self, period, months, include=None, label=None, month_of=None):
+        """include(doc) limits the ZIP to one person's receipts; label names the person in the file name.
 
-    def _export_period_zip(self, period, months, include, label):
+        month_of(doc, collected_months) gives a receipt's own month (receipt_scope.receipt_month): with it
+        the ZIP holds exactly the receipts of these months, whichever collection folder they were filed in.
+        """
+        return self._export_period_zip(period, months, include, label, month_of)
+
+    def month_names(self):
+        """The monthly collection folders that exist (YYYY-MM)."""
+        if not self.root.is_dir():
+            return []
+        return sorted(p.name for p in self.root.iterdir() if p.is_dir() and re.fullmatch(r'\d{4}-\d{2}', p.name))
+
+    def _export_period_zip(self, period, months, include, label, month_of=None):
         """Write <root>/exports/Belege-<period>.zip from the monthly collection folders.
 
         The month folders already hold one copy per collected document of that collection
@@ -201,7 +211,15 @@ class DocumentStore:
         """
         import zipfile
         chosen, seen_ids, seen_hashes = [], set(), set()
-        entries, not_archived, found = self.period_files(months)
+        if month_of is None:
+            entries, not_archived, found = self.period_files(months)
+        else:
+            entries, not_archived, _ = self.period_files(self.month_names())
+            collected = {}
+            for folder, _path, doc in entries:
+                collected.setdefault(doc.document_id, set()).add(folder.name)
+            entries = [e for e in entries if month_of(e[2], collected[e[2].document_id]) in months]
+            found = sorted({month for month in months if (self.root / month).is_dir()})
         result = {'documents': 0, 'duplicates': 0, 'not_archived': not_archived, 'failed': 0, 'services': {},
                   'months': found}
         for folder, path, doc in entries:
@@ -229,10 +247,13 @@ class DocumentStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.parent / ('.' + uuid.uuid4().hex + '.tmp')
         note = ('Belege für ' + period + '\r\n\r\n'
-                'Der Zeitraum richtet sich nach dem Eingang der E-Mail (Gmail) bzw. dem Hochladen oder\r\n'
-                'Ändern der Datei (Google Drive). Er ist kein geprüftes Rechnungsdatum.\r\n'
-                'Dateien ohne Zeitangabe sind keinem Zeitraum zugeordnet und hier nicht enthalten.\r\n'
-                'Jede Datei ist ein unverändertes Original; Ordner: Anbieter/Dienst.\r\n')
+                + ('Der Monat eines Belegs richtet sich nach seinem Monatsordner in Google Drive, sonst nach\r\n'
+                   'einem Monat im Dateinamen, sonst nach dem Eingang der E-Mail. Belege mit unklarem Monat\r\n'
+                   'sind nicht enthalten.\r\n' if month_of is not None else
+                   'Der Zeitraum richtet sich nach dem Eingang der E-Mail (Gmail) bzw. dem Hochladen oder\r\n'
+                   'Ändern der Datei (Google Drive). Er ist kein geprüftes Rechnungsdatum.\r\n'
+                   'Dateien ohne Zeitangabe sind keinem Zeitraum zugeordnet und hier nicht enthalten.\r\n')
+                + 'Jede Datei ist ein unverändertes Original; Ordner: Anbieter/Dienst.\r\n')
         try:
             with zipfile.ZipFile(temporary, 'x', zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr('LIESMICH.txt', note.encode('utf-8'))

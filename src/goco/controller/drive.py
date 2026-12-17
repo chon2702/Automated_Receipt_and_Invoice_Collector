@@ -126,9 +126,10 @@ class DriveCollector:
         started, outcomes, files = utcnow(), [], client.pdf_files(folder_id)
         stats = {'files': len(files), 'downloaded': 0, 'unchanged': 0, 'outside_period': 0, 'period_unknown': 0,
                  'statements': 0, 'statements_downloaded': 0}
-        # Top-level folder of every listed file: later shows whose receipt an archived Drive file is.
-        from goco.models.receipt_scope import top_folder
-        state['folders'] = {item['id']: top_folder(item.get('folder_path')) for item in files}
+        from goco.models.receipt_scope import filename_month, folder_month, top_folder
+        from goco.models import parse_month
+        # Folder path per file: the top folder names the person, a month folder the receipt's month.
+        state['folders'] = {item['id']: str(item.get('folder_path') or '').strip('/') for item in files}
 
         def record(account, kind, reason, document=None, source=None, details=None):
             outcome = CollectionOutcome(account, kind, reason, document, details=details)
@@ -157,7 +158,14 @@ class DriveCollector:
                     stats['other_folder'] = stats.get('other_folder', 0) + 1  # not this person's receipt folder
                     continue
                 if window is not None:
-                    months = file_months(item, window, self.config.timezone)
+                    # The month folder (or a month in the file name) is the receipt's month; Drive
+                    # upload/change times only when neither names one.
+                    stated = folder_month(item.get('folder_path')) or filename_month(name)
+                    if stated:
+                        first = parse_month(stated, self.config.timezone).start_epoch
+                        months = [stated] if window[0] <= first < window[1] else []
+                    else:
+                        months = file_months(item, window, self.config.timezone)
                     if months == []:
                         stats['outside_period'] += 1
                         continue

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from goco.controller.payments import (Invoice, Payment, PAYMENT, FOUND, REVIEW, MISSING,
+from goco.controller.payments import (Invoice, Payment, PAYMENT, FOUND, REVIEW, MISSING, OPEN,
                                       assign_payments, total_evidence, recognize_merchant)
 from goco.models.payment_assignments import AssignmentStore
 
@@ -30,9 +30,10 @@ def test_labelled_amount_evidence(text):
                                   'Total $10.00', 'Total EUR 10.00 USD', 'Tax 10.00 EUR',
                                   'Total -10.00 EUR', 'Your order 10.00 EUR'])
 def test_arbitrary_amount_is_not_confirmation(text):
+    # The service's receipt of the month is found; an arbitrary amount is no exact match.
     p = payment()
     assign_payments([p], [invoice(text=text)], {})
-    assert p.status == REVIEW and p.invoice is None
+    assert p.status == FOUND and p.invoice is None and 'Betrag passt' not in p.reason
 
 
 def test_currency_and_foreign_fee_are_not_confused():
@@ -40,7 +41,7 @@ def test_currency_and_foreign_fee_are_not_confused():
     p.fee = Decimal('-0.20')
     wrong = invoice(text='Total EUR 9.20\nTotal EUR 0.20')
     assign_payments([p], [wrong], {})
-    assert p.status == REVIEW
+    assert p.status == FOUND and p.invoice is None
     correct = invoice(text='Amount paid USD 10.00')
     assign_payments([p], [correct], {})
     assert p.status == FOUND and p.invoice is correct
@@ -49,23 +50,25 @@ def test_currency_and_foreign_fee_are_not_confused():
 def test_unique_total_only_and_provider_required():
     p = payment()
     assign_payments([p], [invoice()], {})
-    assert p.status == FOUND
+    assert p.status == FOUND and p.invoice is not None
+    # Several receipts of the service: found, no single exact receipt claimed.
     assign_payments([p], [invoice(), invoice('other')], {})
-    assert p.status == REVIEW
+    assert p.status == FOUND and p.invoice is None and p.reason == '2 Belege des Monats'
     assign_payments([p], [invoice(vendor='another')], {})
-    assert p.status == REVIEW and not p.candidates
+    assert p.status == OPEN and not p.candidates
 
 
 def test_identical_separate_payments_compete():
     first, second = payment('one'), payment('two')
     assign_payments([first, second], [invoice()], {})
-    assert [first.status, second.status] == [REVIEW, REVIEW]
+    assert [first.status, second.status] == [FOUND, FOUND]
+    assert first.invoice is None and second.invoice is None  # neither claims the one receipt exactly
 
 
 def test_missing_requires_collection_not_card_coverage():
     p = payment()
     assign_payments([p], [], {})
-    assert p.status == REVIEW
+    assert p.status == OPEN
     assign_payments([p], [], {}, True)
     assert p.status == MISSING
     assign_payments([p], [invoice()], {}, False)
@@ -79,7 +82,7 @@ def test_manual_roundtrip_correction_removal_and_conflicts(tmp_path):
     docs = [invoice(), invoice('replacement')]
     assign_payments([first, second], docs, AssignmentStore(tmp_path).load())
     assert first.status == FOUND and first.reason == 'Manually confirmed'.replace('Manually confirmed', 'Manuell bestätigt')
-    assert second.status == REVIEW
+    assert second.status == FOUND and second.invoice is None  # same card: the service has receipts this month
     with pytest.raises(ValueError, match='already_assigned'):
         store.set('two', 'doc')
     store.set('one', 'replacement', 'replacement')
@@ -87,7 +90,7 @@ def test_manual_roundtrip_correction_removal_and_conflicts(tmp_path):
     assert first.invoice.document_id == 'replacement'
     store.set('one', None)
     assign_payments([first], [invoice()], AssignmentStore(tmp_path).load())
-    assert first.status == REVIEW and first.invoice is None
+    assert first.status == FOUND and first.invoice is None
     assert not list(tmp_path.glob('*.tmp'))
 
 

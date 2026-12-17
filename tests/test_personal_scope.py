@@ -8,13 +8,14 @@ from types import SimpleNamespace
 import pytest
 
 from goco.controller.drive import DriveCollector
-from goco.controller.payments import FOUND, MISSING, REVIEW, PAYMENT, Invoice, Payment
+from goco.controller.payments import FOUND, MISSING, OPEN, REVIEW, PAYMENT, Invoice, Payment
 from goco.controller.tui_workflows import Workflows
 from goco.models import bank, card_users
 from goco.models.receipt_scope import EVERYONE, ReceiptScope, drive_folders
 from test_card_users import ADMIN, VA, VL, FakeDrive, admin_file, users_file
 
 VA_FOLDER, VL_FOLDER = 'Kreditkarte LBBW VA', 'Kreditkarte LBBW VL -5384'
+VA_OCT, VL_OCT = VA_FOLDER + '/2026/10_26', VL_FOLDER + '/2026_10'  # the people's month folders
 
 
 def doc(*sources):
@@ -54,7 +55,7 @@ def test_drive_collects_only_the_persons_receipt_folder_and_records_every_folder
     va = card_users.CardUser('VA', VA, VA_FOLDER, '8292')
     _, stats = DriveCollector(flow.config, flow.store, mailbox, client=client, card_user=va).collect()
     assert client.downloads == ['r-va'] and stats['other_folder'] == 2
-    assert drive_folders(flow.config) == {'r-va': VA_FOLDER, 'r-vl': VL_FOLDER, 'r-root': ''}
+    assert drive_folders(flow.config) == {'r-va': VA_OCT, 'r-vl': VL_OCT, 'r-root': ''}
 
 
 def two_people(config_file, monkeypatch, tmp_path, va_rows, vl_rows):
@@ -100,14 +101,14 @@ def test_other_persons_drive_receipt_is_never_matched_or_shown(config_file, monk
     mailbox = flow.config.mailboxes[0]['id']
     vl_receipt = store_receipt(flow, 'google_drive', 'vl-total-10', mailbox_id=mailbox, attachment_id='f-vl')
     unclear = store_receipt(flow, 'google_drive', 'root-total-10', mailbox_id=mailbox, attachment_id='f-root')
-    drive_state(flow, {'f-vl': VL_FOLDER, 'f-root': ''})
+    drive_state(flow, {'f-vl': VL_OCT, 'f-root': ''})
     va = Workflows(config_file, signed_in_email=VA).overview('2026-10')
     # Same provider and amount, but in VL's folder or in no person's folder: never VA's evidence.
     assert va.payments[0].invoice is None and va.payments[0].candidates == []
     assert va.invoices == [] and [i.document_id for i in va.unclear] == [unclear]
     # In VA's own folder the same kind of receipt is found and shown.
     own = store_receipt(flow, 'google_drive', 'va-total-10', mailbox_id=mailbox, attachment_id='f-va')
-    drive_state(flow, {'f-vl': VL_FOLDER, 'f-root': '', 'f-va': VA_FOLDER})
+    drive_state(flow, {'f-vl': VL_OCT, 'f-root': '', 'f-va': VA_OCT})
     va = Workflows(config_file, signed_in_email=VA).overview('2026-10')
     assert va.payments[0].status == FOUND and va.payments[0].invoice.document_id == own
     assert [i.document_id for i in va.invoices] == [own]
@@ -123,12 +124,12 @@ def test_one_original_found_by_gmail_and_drive_keeps_both_sources(config_file, m
     content = test_storage.valid_pdf(b'%PDF-1.7 same bytes')
     first = store_receipt(flow, 'gmail', mailbox + ':m1:a1', content=content, mailbox_id=mailbox)
     second = store_receipt(flow, 'google_drive', 'drive-copy', content=content, mailbox_id=mailbox, attachment_id='f-va')
-    drive_state(flow, {'f-va': VA_FOLDER})
+    drive_state(flow, {'f-va': VA_OCT})
     assert first == second and len(flow.store.documents()) == 1  # no second original
     overview = Workflows(config_file, signed_in_email=VA).overview('2026-10')
     payment = overview.payments[0]
     assert payment.status == FOUND and set(payment.invoice.sources) == {'gmail', 'google_drive'}
-    assert evidence_cell(payment, {}).plain == 'Gmail Drive'
+    assert evidence_cell(payment, {}).plain == '1 Gmail/Drive'
 
 
 def test_evidence_cell_separates_open_searches_from_searches_without_result():
@@ -137,24 +138,26 @@ def test_evidence_cell_separates_open_searches_from_searches_without_result():
                       None, PAYMENT, status=REVIEW)
     assert evidence_cell(payment, {'gmail': True, 'google_drive': False}).plain == 'Abruf offen'
     assert evidence_cell(payment, {'gmail': True, 'google_drive': True}).plain == '–'
-    payment.invoice = Invoice('d', 'v', 'P', 'S', 'f.pdf', None, [], ['manual'])
-    assert evidence_cell(payment, {}).plain == 'Import'
+    payment.invoice = Invoice('d', 'v', 'P', 'S', 'f.pdf', None, ['2026-10'], ['manual'])
+    assert evidence_cell(payment, {}).plain == '1 Import'
     payment.invoice.sources = ['gmail']
-    assert evidence_cell(payment, {}).plain == 'Gmail'
+    assert evidence_cell(payment, {}).plain == '1 Gmail'
+    payment.invoice, payment.status = None, FOUND
+    payment.candidates = [Invoice(n, 'v', 'P', 'S', n + '.pdf', None, ['2026-10'], ['google_drive'], sha256=n)
+                          for n in ('a', 'b', 'c')]
+    assert evidence_cell(payment, {}).plain == '3 Drive'
 
 
-def test_neighbouring_month_receipts_only_when_they_concern_a_payment(config_file, monkeypatch, tmp_path):
+def test_neighbouring_month_receipts_are_never_candidates(config_file, monkeypatch, tmp_path):
     two_people(config_file, monkeypatch, tmp_path, ['05.10.2026 06.10.2026 ANNUAL SUBSCRIPTION -10,00'], [])
     flow = Workflows(config_file, signed_in_email=VA)
     mailbox = flow.config.mailboxes[0]['id']
     late = store_receipt(flow, 'gmail', mailbox + ':m2:a1', month='2026-11', mailbox_id=mailbox)
-    monkeypatch.setattr('goco.controller.tui_workflows.extract_pdf_text', lambda content: 'Total EUR 99.00')
-    unrelated = store_receipt(flow, 'gmail', mailbox + ':m3:a1', month='2026-09', mailbox_id=mailbox)
+    earlier = store_receipt(flow, 'gmail', mailbox + ':m3:a1', month='2026-09', mailbox_id=mailbox)
     overview = Workflows(config_file, signed_in_email=VA).overview('2026-10')
-    shown = {i.document_id for i in overview.invoices}
-    # Both are candidates of October's payment of the same provider, so both are shown;
-    # a neighbouring-month receipt of another provider is not.
-    assert {late, unrelated} <= shown
+    # Same service and the matching amount, but September and November: not October's receipts.
+    assert {i.document_id for i in overview.invoices} == set()
+    assert overview.payments[0].candidates == [] and overview.payments[0].status == OPEN
     # Receipts of the selected month stay listed even without a payment.
     lone = store_receipt(flow, 'gmail', mailbox + ':m4:a1', month='2026-10', mailbox_id=mailbox)
     assert lone in {i.document_id for i in Workflows(config_file, signed_in_email=VA).overview('2026-10').invoices}
@@ -171,7 +174,7 @@ def test_admin_chosen_person_scopes_export_and_coverage(config_file, monkeypatch
     va_doc = store_receipt(flow, 'google_drive', 'va-receipt', mailbox_id=mailbox, attachment_id='f-va')
     vl_doc = store_receipt(flow, 'google_drive', 'vl-receipt', mailbox_id=mailbox, attachment_id='f-vl')
     shared = store_receipt(flow, 'gmail', mailbox + ':m9:a1', mailbox_id=mailbox)
-    drive_state(flow, {'f-va': VA_FOLDER, 'f-vl': VL_FOLDER})
+    drive_state(flow, {'f-va': VA_OCT, 'f-vl': VL_OCT})
     flow.refresh()
     assert flow.card_user.name == 'VA' and flow.coverage_path.name == 'payment-collection-coverage-VA.json'
     result = flow.export('2026-10')
@@ -205,3 +208,127 @@ def test_one_persons_collection_keeps_the_others_coverage(config_file, monkeypat
     assert flow.coverage() == {'2026-10': True}
     (flow.store.root / 'runs' / 'outside.json').write_text('{}', encoding='utf-8')  # a run from elsewhere
     assert flow.coverage() == {}
+
+
+# --- Monthly scope and service-level availability -------------------------------------------
+
+def test_month_of_a_receipt_from_drive_folder_file_name_or_email():
+    from goco.models.receipt_scope import filename_month, folder_month, receipt_month
+    assert folder_month(VA_FOLDER + '/2026/10_26/') == '2026-10' and folder_month(VL_FOLDER + '/2026_10') == '2026-10'
+    assert folder_month(VA_FOLDER) is None and folder_month('Eingang 2024') is None
+    assert folder_month(VA_FOLDER + '/2026/10_25') is None  # contradicting year
+    assert filename_month('Adobe_Okt_2026.pdf') == '2026-10' and filename_month('Adobe_Sept_2026.pdf') == '2026-09'
+    assert filename_month('github-receipt-2026-10-11.pdf') == '2026-10' and filename_month('Rechnung_10_2026.pdf') == '2026-10'
+    assert filename_month('Atlassian_Invoice_IN-EU-003-634-958.pdf') is None and filename_month('G190578783.pdf') is None
+    assert filename_month('Mail_2026.pdf') is None and filename_month('2026-09 bis 2026-10.pdf') is None
+    drive = lambda name, file_id: SimpleNamespace(original_filename=name, sources=[
+        {'method': 'google_drive', 'attachment_id': file_id}])
+    paths = {'oct': VA_OCT, 'jun': VA_FOLDER + '/2026/06_26', 'top': VA_FOLDER}
+    # Collected during October, filed under June: a June receipt.
+    assert receipt_month(drive('Adobe_Juni_2026.pdf', 'jun'), paths, {'2026-10'}) == '2026-06'
+    # The month folder decides before a month in the file name.
+    assert receipt_month(drive('Adobe_Okt_2026.pdf', 'oct'), paths, {'2026-11'}) == '2026-10'
+    # No month folder: the file name; nothing: unknown, never the upload or collection month.
+    assert receipt_month(drive('Adobe_Okt_2026.pdf', 'top'), paths, {'2026-12'}) == '2026-10'
+    assert receipt_month(drive('scan.pdf', 'top'), paths, {'2026-10'}) is None
+    gmail = SimpleNamespace(original_filename='invoice.pdf', sources=[{'method': 'gmail'}])
+    assert receipt_month(gmail, {}, {'2026-10'}) == '2026-10'          # the e-mail's month
+    assert receipt_month(gmail, {}, {'2026-09', '2026-10'}) is None    # two e-mail months: unclear
+
+
+def test_drive_collects_by_month_folder_not_upload_time(config_file):
+    from test_drive import setup
+    setup(config_file)
+    flow = Workflows(config_file)
+    mailbox = flow.config.mailboxes[0]['id']
+    late = {'modifiedTime': '2026-12-02T10:00:00Z', 'createdTime': '2026-12-02T10:00:00Z'}
+    early = {'modifiedTime': '2026-10-12T10:00:00Z', 'createdTime': '2026-10-12T10:00:00Z'}
+    client = FakeDrive([
+        {'id': 'oct-late', 'name': 'beleg.pdf', 'folder_path': VA_OCT + '/', 'md5Checksum': '1', **late},
+        {'id': 'jun-in-oct', 'name': 'beleg-juni.pdf', 'folder_path': VA_FOLDER + '/2026/06_26/', 'md5Checksum': '2', **early}])
+    from goco.models import parse_month
+    window = parse_month('2026-10', 'Europe/Berlin')
+    va = card_users.CardUser('VA', VA, VA_FOLDER, '8292')
+    _, stats = DriveCollector(flow.config, flow.store, mailbox, client=client, card_user=va).collect(
+        (window.start_epoch, window.end_epoch))
+    # Uploaded in December into the October folder: October's; uploaded in October into June: not.
+    assert client.downloads == ['oct-late'] and stats['outside_period'] == 1
+
+
+def test_all_distinct_receipts_of_the_month_count_and_identical_bytes_once(config_file, monkeypatch, tmp_path):
+    two_people(config_file, monkeypatch, tmp_path, ['05.10.2026 06.10.2026 ANNUAL SUBSCRIPTION -10,00',
+                                                    '19.10.2026 20.10.2026 ANNUAL SUBSCRIPTION -21,42'], [])
+    monkeypatch.setattr('goco.controller.tui_workflows.extract_pdf_text', lambda content: 'Total EUR 99.00')
+    flow = Workflows(config_file, signed_in_email=VA)
+    mailbox = flow.config.mailboxes[0]['id']
+    import test_storage
+    same = test_storage.valid_pdf(b'%PDF-1.7 identical')
+    ids = [store_receipt(flow, 'google_drive', name, mailbox_id=mailbox, attachment_id=name)
+           for name in ('inv-1', 'inv-2', 'inv-3')]
+    twin_a = store_receipt(flow, 'google_drive', 'twin-a', content=same, mailbox_id=mailbox, attachment_id='twin-a')
+    twin_b = store_receipt(flow, 'google_drive', 'twin-b', content=same, mailbox_id=mailbox, attachment_id='twin-b')
+    assert twin_a == twin_b  # identical PDF: one original
+    drive_state(flow, {n: VA_OCT for n in ('inv-1', 'inv-2', 'inv-3', 'twin-a', 'twin-b')})
+    overview = Workflows(config_file, signed_in_email=VA).overview('2026-10')
+    # Two payments, four distinct receipts, no amount matches: both found, nothing to review.
+    assert [p.status for p in overview.payments] == [FOUND, FOUND]
+    assert all(p.reason == '4 Belege des Monats' and p.invoice is None for p in overview.payments)
+    assert {i.document_id for i in overview.invoices} == {*ids, twin_a}
+
+
+def test_missing_only_after_a_complete_search_and_unclear_month_is_review(config_file, monkeypatch, tmp_path):
+    two_people(config_file, monkeypatch, tmp_path, ['05.10.2026 06.10.2026 ANNUAL SUBSCRIPTION -10,00'], [])
+    data = json.loads(config_file.read_text(encoding='utf-8'))
+    data['mailboxes'][0]['drive_folder_url'] = 'https://drive.google.com/drive/folders/abcdefghijklmnopqrstu'
+    config_file.write_text(json.dumps(data), encoding='utf-8')  # the Drive folder scan covers every service
+    flow = Workflows(config_file, signed_in_email=VA)
+    assert flow.overview('2026-10').payments[0].status == OPEN  # not searched yet
+    flow.coverage_path.parent.mkdir(parents=True, exist_ok=True)
+    flow.coverage_path.write_text(json.dumps({'schema_version': 1, 'config_sha256': flow.fingerprint,
+                                              'months': {'2026-10': True}, 'runs_sha256': flow.run_fingerprint(),
+                                              'sources': {'2026-10': {'gmail': True, 'google_drive': True}}}),
+                                  encoding='utf-8')
+    complete = Workflows(config_file, signed_in_email=VA).overview('2026-10')
+    assert complete.payments[0].status == MISSING and complete.payments[0].reason.startswith('Kein Beleg')
+    # A receipt of this service in the October collection folder, but no month folder or month in its name.
+    mailbox = flow.config.mailboxes[0]['id']
+    vague = store_receipt(flow, 'google_drive', 'scan', mailbox_id=mailbox, attachment_id='vague')
+    drive_state(flow, {'vague': VA_FOLDER})
+    unclear = Workflows(config_file, signed_in_email=VA).overview('2026-10')
+    assert unclear.payments[0].status == REVIEW and unclear.payments[0].reason == 'Beleg mit unklarem Monat'
+    assert [i.document_id for i in unclear.month_unclear] == [vague] and unclear.invoices == []
+
+
+def test_month_scoped_zip_takes_receipts_from_any_collection_folder(config_file, monkeypatch, tmp_path):
+    two_people(config_file, monkeypatch, tmp_path, [], [])
+    flow = Workflows(config_file, signed_in_email=VA)
+    mailbox = flow.config.mailboxes[0]['id']
+    october = store_receipt(flow, 'google_drive', 'oct-uploaded-nov', month='2026-11', mailbox_id=mailbox,
+                            attachment_id='a')
+    june = store_receipt(flow, 'google_drive', 'jun-uploaded-oct', month='2026-10', mailbox_id=mailbox,
+                         attachment_id='b')
+    drive_state(flow, {'a': VA_OCT, 'b': VA_FOLDER + '/2026/06_26'})
+    flow.refresh()
+    names = zipfile.ZipFile(flow.export('2026-10')['path']).namelist()
+    assert any(october in n for n in names) and not any(june in n for n in names)
+
+
+def test_manual_assignment_to_another_months_receipt_is_kept_but_no_evidence(config_file, monkeypatch, tmp_path):
+    from goco.view.tui import evidence_cell
+    two_people(config_file, monkeypatch, tmp_path, ['05.10.2026 06.10.2026 ANNUAL SUBSCRIPTION -10,00'], [])
+    flow = Workflows(config_file, signed_in_email=VA)
+    mailbox = flow.config.mailboxes[0]['id']
+    september = store_receipt(flow, 'gmail', mailbox + ':m5:a1', month='2026-09', mailbox_id=mailbox)
+    payment = flow.overview('2026-10').payments[0]
+    flow.assignments.set(payment.key, september, next(d.sha256 for d in flow.store.documents()))
+    after = Workflows(config_file, signed_in_email=VA)
+    overview = after.overview('2026-10')
+    p = overview.payments[0]
+    # The assignment stays, but it is no October receipt: not found, not listed, not in October's ZIP.
+    assert p.invoice is not None and p.invoice.document_id == september
+    assert p.status == OPEN and 'anderen Monat' in p.reason
+    assert evidence_cell(p, {}).plain == 'Abruf offen'
+    assert september not in {i.document_id for i in overview.invoices}
+    names = zipfile.ZipFile(after.export('2026-10')['path']).namelist()
+    assert not any(september in n for n in names)
+    assert after.assignments.load()[p.key]['document_id'] == september

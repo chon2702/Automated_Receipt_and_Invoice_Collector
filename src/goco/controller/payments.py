@@ -1,10 +1,14 @@
-"""Presentation model for the payment view: one row per card transaction and its invoice status.
+"""Presentation model for the payment view: one row per card transaction and its receipt status.
 
 Shared by every interface (Textual now, a desktop GUI later). It only reads: kept card
-statements, the period's collection folders and the stored originals. Invoice evidence is
-deliberately narrow: an invoice counts as found for a payment only when it belongs to the
-recognized provider AND a labelled total/payment amount has the matching explicit currency AND no other
-payment needs the same invoice. Everything weaker is a candidate.
+statements, the collection folders and the stored originals.
+
+The status is service-level receipt availability for the selected month: a payment of a
+recognized service is "Gefunden" when at least one eligible receipt of that service, of the
+person shown and of the selected month exists (receipt_scope.receipt_month), however many
+there are and whatever their amounts. It does not claim the payment was matched to one
+document. An exact one-to-one match (a labelled total with the matching explicit currency,
+needed by no other payment) or a manual assignment is kept as an optional detail.
 """
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -16,7 +20,7 @@ import re
 
 from goco.models import bank
 
-FOUND, MISSING, REVIEW, UNASSIGNED = 'Rechnung gefunden', 'Rechnung fehlt', 'Zu prüfen', 'Nicht zugeordnet'
+FOUND, MISSING, REVIEW, UNASSIGNED, OPEN = 'Gefunden', 'Fehlt', 'Zu prüfen', 'Nicht zugeordnet', 'Abruf offen'
 PAYMENT, CREDIT, SETTLEMENT = 'Zahlung', 'Gutschrift', 'Kartenausgleich'
 
 
@@ -91,6 +95,7 @@ class PeriodOverview:
     card_owners: dict = field(default_factory=dict)  # card -> person (VA, VL) for the cards shown
     context: str = ''        # Admin: the person whose data is shown (VA, VL)
     unclear: list = field(default_factory=list)       # receipts of the months whose person is unknown
+    month_unclear: list = field(default_factory=list) # the person's receipts whose month is not reliably known
     source_complete: dict = field(default_factory=dict)  # 'gmail'/'google_drive' -> searched completely
 
     @property
@@ -143,8 +148,8 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
     # Coverage only for the person's card; invoices are assigned over every kept card so that an
     # invoice matched to the other person's payment is never assigned to this person's as well.
     expected = bank.expected_cards([item for item in kept if mine(item.card)], start, end)
-    search = [*_shift(months[0], -1), *months, *_shift(months[-1], 1)]
-    match_start, match_end = bank.month_range(search)
+    search = list(months)  # only the selected months: no neighbouring-month candidates
+    match_start, match_end = start, end
     every, _ = bank.combine([bank.parse_statement(item.path.read_bytes()) for item in kept
                              if item.start <= match_end and match_start <= item.end])
     statements = [s for s in every if mine(s.card)]
@@ -157,11 +162,28 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
                                     latest is not None and gap_start > latest,
                                     billing_boundary(gap_start, gap_end, latest)))
 
-    # Invoices collected from one month before to one month after the period: invoices often
-    # arrive before or after the card is charged.
-    search = [*_shift(months[0], -1), *months, *_shift(months[-1], 1)]
-    invoices, by_sha = {}, {}
-    for folder, path, doc in store.period_files(search)[0]:
+    # Receipts of the selected months, by each receipt's own month (Drive month folder, a month in
+    # the file name, the e-mail's month), whichever collection folder holds the copy.
+    from goco.models.receipt_scope import drive_folders, receipt_month
+    paths = drive_folders(config)
+    entries = store.period_files(store.month_names())[0]
+    collected = {}
+    for folder, _path, doc in entries:
+        collected.setdefault(doc.document_id, set()).add(folder.name)
+    invoices, by_sha, unknown_month = {}, {}, {}
+    for folder, path, doc in entries:
+        month = receipt_month(doc, paths, collected[doc.document_id])
+        if month is None:
+            if collected[doc.document_id] & set(months) and doc.document_id not in unknown_month:
+                unknown_month[doc.document_id] = Invoice(
+                    doc.document_id, doc.vendor_id, providers.get(doc.vendor_id, doc.vendor_id),
+                    services.get(doc.account_id.rsplit('-', 1)[0], ''), doc.original_filename,
+                    store.root / doc.original_path, [], sorted({s.get('method', '') for s in doc.sources}),
+                    sha256=doc.sha256, document_type=doc.document_type, conflict=doc.conflict,
+                    owners=scope.owners(doc) if scope is not None else {'*'})
+            continue
+        if month not in months:
+            continue
         if doc.sha256 in by_sha:
             invoice = by_sha[doc.sha256]
         else:
@@ -178,8 +200,8 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
             invoice.conflict = True
         if doc.document_id not in invoice.aliases:
             invoice.aliases.append(doc.document_id)
-        if folder.name not in invoice.months:
-            invoice.months.append(folder.name)
+        if month not in invoice.months:
+            invoice.months.append(month)
 
     payments = []
     for statement in every:
@@ -242,23 +264,27 @@ def build_overview(config, store, period, months, read_text, manual=None, progre
         invoice.evidence = total_evidence(read_text(invoice.path) or '')
         progress(done, len(pool))
     assign_payments(payments, list(invoices.values()), manual, collection_complete,
-                    scope.allowed if scope is not None else None)
+                    scope.allowed if scope is not None else None,
+                    [i for i in unknown_month.values() if i.document_type in ('invoice', 'receipt')])
     payments = [p for p in payments if mine(p.card)]  # the other person's rows are never shown or counted
     shown = sorted((p for p in payments if start <= p.booking_date <= end), key=lambda p: (p.booking_date, p.merchant, p.key))
     cards = {s.card: card_label(s.card, labels) for s in statements}
-    # Receipts of the selected months, and neighbouring-month ones only when they concern a shown payment.
+    # Receipts of the selected months that the person shown may see.
     own = set(card_user.cards) if card_user is not None else None
     person = next(iter({scope.card_owner.get(c) for c in own} - {None}), None) if scope is not None and own else None
-    relevant = {i.document_id for p in shown for i in [p.invoice, *p.candidates] if i is not None}
+    def visible(invoice):
+        return scope is None or (scope.visible(invoice.owners, person) if person else '*' in invoice.owners)
     def listed(invoice):
-        if scope is not None and not (scope.visible(invoice.owners, person) if person else '*' in invoice.owners):
-            return False
-        return bool(set(invoice.months) & set(months)) or invoice.document_id in relevant
+        return visible(invoice) and bool(set(invoice.months) & set(months))
     unclear = [i for i in invoices.values() if scope is not None and not i.owners and set(i.months) & set(months)]
     overview = PeriodOverview(period, months, start, end, shown,
                               sorted((i for i in invoices.values() if listed(i)), key=lambda i: (i.provider, i.filename)),
                               gaps, cards, bool(statements) and not gaps, search, bool(collection_complete))
+    if scope is not None:  # no person and no reliable month either: still listed for Admin
+        unclear += [i for i in unknown_month.values() if not i.owners]
     overview.unclear = sorted(unclear, key=lambda i: (i.provider, i.filename))
+    overview.month_unclear = sorted((i for i in unknown_month.values() if i.owners and visible(i)),
+                                    key=lambda i: (i.provider, i.filename))
     return overview
 
 
@@ -325,14 +351,19 @@ def total_evidence(text):
     return evidence
 
 
-def assign_payments(payments, invoices, manual, collection_complete=False, allowed=None):
+def assign_payments(payments, invoices, manual, collection_complete=False, allowed=None, unclear=()):
+    """Service-level status per payment; invoices are the selected months' receipts (months set).
+
+    unclear: receipts of these collection folders whose own month is not known; a service with
+    only such receipts is "Zu prüfen", never "Fehlt".
+    """
     by_id = {ref: i for i in invoices for ref in [i.document_id, *i.aliases]}
     matches, claims = {}, {}
     for invoice in invoices:
         invoice.assigned_to.clear()
     for p in payments:
         p.invoice = None
-        p.candidates = [i for i in invoices if i.vendor_id == p.vendor_id
+        p.candidates = [i for i in invoices if i.vendor_id == p.vendor_id and i.months
                         and i.document_type in ('invoice', 'receipt')
                         and (allowed is None or allowed(i.owners, p.card))]
         if p.kind != PAYMENT:
@@ -358,6 +389,30 @@ def assign_payments(payments, invoices, manual, collection_complete=False, allow
         if ref:
             canonical = invoice.document_id if invoice else ref
             manual_claims.setdefault(canonical, set()).add(key)
+    card_of = {p.key: p.card for p in payments}
+
+    def available(p):
+        """Service-level: at least one eligible receipt of the service, person and month.
+
+        A receipt exactly or manually assigned to a payment on another card belongs to that
+        payment (e.g. the other person's) and does not count here.
+        """
+        usable = [i for i in p.candidates if not i.conflict
+                  and all(card_of.get(key, p.card) == p.card for key in i.assigned_to)]
+        if usable:
+            count = len({i.sha256 or i.document_id for i in usable})
+            return FOUND, f'{count} Beleg' + ('e' if count != 1 else '') + ' des Monats'
+        if any(i.conflict for i in p.candidates):
+            return REVIEW, 'Beleg ist als widersprüchliche Version gespeichert'
+        if p.candidates:
+            return REVIEW, 'Beleg ist bereits einer Zahlung der anderen Karte zugeordnet'
+        if any(i.vendor_id == p.vendor_id and (allowed is None or allowed(i.owners, p.card)) for i in unclear):
+            return REVIEW, 'Beleg mit unklarem Monat'
+        if collection_complete is True or (isinstance(collection_complete, set) and p.vendor_id in collection_complete):
+            return MISSING, 'Kein Beleg im vollständig abgerufenen Monat'
+        return OPEN, 'Belegsuche für den Monat nicht vollständig'
+
+    service_level = []
     for p in payments:
         if p.kind != PAYMENT:
             continue
@@ -365,28 +420,38 @@ def assign_payments(payments, invoices, manual, collection_complete=False, allow
             record = manual[p.key]
             ref = record if isinstance(record, str) else record.get('document_id')
             invoice = resolved[p.key]
-            if not ref:
-                p.status, p.reason = REVIEW, 'Zuordnung manuell entfernt'
+            if not ref:  # the exact assignment was removed: the service-level status stays
+                if p.vendor_id:
+                    service_level.append(p)
+                else:
+                    p.status, p.reason = UNASSIGNED, 'Zuordnung manuell entfernt'
             elif invoice is None:
                 p.status, p.reason = REVIEW, 'Manuell zugeordnete Rechnung fehlt oder wurde verändert'
             elif invoice.conflict or invoice.document_type not in ('invoice', 'receipt'):
                 p.status, p.reason = REVIEW, 'Rechnung ist als widersprüchliche Version gespeichert'
             elif len(manual_claims[invoice.document_id]) > 1:
                 p.status, p.reason = REVIEW, 'Widersprüchliche manuelle Zuordnungen'
+            elif not invoice.months:
+                # Kept, but a receipt of another month is no evidence for this month.
+                p.invoice = invoice
+                if p.vendor_id:
+                    service_level.append(p)
+                else:
+                    p.status, p.reason = UNASSIGNED, 'Manuell zugeordneter Beleg gehört zu einem anderen Monat'
             else:
                 p.status, p.invoice, p.reason = FOUND, invoice, 'Manuell bestätigt'
         elif not p.vendor_id:
-            p.status = UNASSIGNED
+            p.status = REVIEW if p.reason == 'Mehrere Anbieter möglich' else UNASSIGNED
         else:
-            exact = matches[p.key]
+            service_level.append(p)
+            exact = matches[p.key]  # optional detail: the one receipt with this exact total
             if len(exact) == 1 and len(claims[exact[0].document_id]) == 1 and not manual_claims.get(exact[0].document_id):
-                p.status, p.invoice, p.reason = FOUND, exact[0], 'Eindeutiger Gesamt-/Zahlungsbetrag und Währung'
-            elif p.candidates:
-                p.status, p.reason = REVIEW, ('Mehrere passende Rechnungen oder konkurrierende Zahlung' if exact
-                                             else 'Gesamtbetrag und Währung nicht eindeutig belegt')
-            elif collection_complete is True or (isinstance(collection_complete, set) and p.vendor_id in collection_complete):
-                p.status, p.reason = MISSING, 'Keine Rechnung im vollständig abgerufenen Suchzeitraum'
-            else:
-                p.status, p.reason = REVIEW, 'Abruf des Suchzeitraums nicht vollständig bestätigt'
+                p.invoice = exact[0]
         if p.invoice:
             p.invoice.assigned_to.append(p.key)
+    for p in service_level:
+        p.status, p.reason = available(p)
+        if p.invoice is not None and not p.invoice.months:
+            p.reason += ' · manuell zugeordneter Beleg gehört zu einem anderen Monat'
+        elif p.invoice is not None:
+            p.reason += ' · Betrag passt zu ' + p.invoice.filename

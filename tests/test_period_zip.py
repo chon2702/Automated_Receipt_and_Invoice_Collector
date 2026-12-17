@@ -71,7 +71,7 @@ def test_identical_bytes_under_two_accounts_are_exported_once(config_file):
 def test_export_period_needs_no_download_and_speaks_german(config_file, capsys, monkeypatch):
     from goco.controller import runner
     cfg, store = setup(config_file)
-    collector(cfg, store, gmail_with(), drive_files(('f-miro', 'scan.pdf', MIRO, '2026-10-20T09:00:00Z'))).collect('2026-10')
+    collector(cfg, store, gmail_with(), drive_files(('f-miro', 'scan_2026-10.pdf', MIRO, '2026-10-20T09:00:00Z'))).collect('2026-10')
 
     def no_network(*args, **kwargs):
         raise AssertionError('no download for an export')
@@ -80,7 +80,7 @@ def test_export_period_needs_no_download_and_speaks_german(config_file, capsys, 
     monkeypatch.setattr('goco.controller.drive.make_drive_client', no_network)
     assert main(['--config', str(config_file), 'export-period', '2026-10']) == 0
     out = capsys.readouterr().out
-    assert 'ZIP-Datei erstellt:' in out and '2 Originale' in out and 'nicht nach Rechnungsdatum' in out
+    assert 'ZIP-Datei erstellt:' in out and '2 Originale' in out and 'Monat nach Drive-Monatsordner' in out
     assert main(['--config', str(config_file), 'export-period', 'Oktober']) == 2
 
 

@@ -20,9 +20,10 @@ from textual.theme import Theme
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, ProgressBar, Select, Static,
                              TabbedContent, TabPane, DirectoryTree)
 
-from goco.controller.payments import CREDIT, FOUND, MISSING, PAYMENT, REVIEW, SETTLEMENT, UNASSIGNED
+from goco.controller.payments import CREDIT, FOUND, MISSING, OPEN, PAYMENT, REVIEW, SETTLEMENT, UNASSIGNED
 
-STATUS_STYLE = {FOUND: ('●', 'green'), MISSING: ('●', 'red'), REVIEW: ('▲', 'yellow'), UNASSIGNED: ('○', '#aabbd0')}
+STATUS_STYLE = {FOUND: ('●', 'green'), MISSING: ('●', 'red'), REVIEW: ('▲', 'yellow'), UNASSIGNED: ('○', '#aabbd0'),
+                OPEN: ('◌', 'yellow')}
 MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober',
           'November', 'Dezember']
 
@@ -56,18 +57,33 @@ def status_cell(payment):
     return Text.assemble((mark + ' ', color), (payment.status, color))
 
 
+def month_receipts(payment):
+    """The distinct receipts of the payment's service and month (an assignment to another month's receipt is not one)."""
+    receipts, seen = [], set()
+    in_month = payment.invoice is not None and payment.invoice.months
+    for invoice in payment.candidates or ([payment.invoice] if in_month else []):
+        if (invoice.sha256 or invoice.document_id) not in seen:
+            seen.add(invoice.sha256 or invoice.document_id)
+            receipts.append(invoice)
+    return receipts
+
+
+def source_names(invoices):
+    methods = {s for invoice in invoices for s in invoice.sources}
+    return [name for name, keys in (('Gmail', {'gmail', 'gmail_link'}), ('Drive', {'google_drive'}),
+                                    ('Import', {'manual'})) if methods & keys] or ['Anbieter']
+
+
 def evidence_cell(payment, complete):
-    """Where the payment's receipt was found: Gmail, Drive, an import; '–' or 'Abruf offen' if none."""
+    """How many receipts of the month and where they were found (Gmail, Drive, Import); '–' or 'Abruf offen' if none."""
     if payment.kind != PAYMENT:
         return Text('')
-    invoice = payment.invoice
-    if invoice is None:
+    receipts = month_receipts(payment)
+    if not receipts:
         searched = all(complete.get(source) for source in ('gmail', 'google_drive'))
         return Text('–' if searched else 'Abruf offen', style='#aabbd0' if searched else 'yellow')
-    methods = set(invoice.sources)
-    found = [name for name, keys in (('Gmail', {'gmail', 'gmail_link'}), ('Drive', {'google_drive'}),
-                                     ('Import', {'manual'})) if methods & keys]
-    return Text(' '.join(found) or 'Anbieter', style='green')
+    return Text(f'{len(receipts)} ' + '/'.join(source_names(receipts)),
+                style='green' if payment.status == FOUND else 'yellow')
 
 
 def local_pdf_path(raw):
@@ -290,20 +306,21 @@ class PaymentDetail(ModalScreen):
                 yield Label('Zugeordnete Rechnung', classes='muted')
                 yield Label(Text(p.invoice.filename if p.invoice else '–'))
             if p.candidates:
-                yield Label(f'Mögliche Rechnungen ({len(p.candidates)})', classes='section')
+                yield Label(f'Belege des Monats ({len(month_receipts(p))})', classes='section')
                 table = DataTable(id='candidates', cursor_type='row', zebra_stripes=True)
-                table.add_columns('Rechnung', 'Dienst', 'Abgerufen für', 'Bereits zugeordnet')
+                table.add_columns('Beleg', 'Dienst', 'Monat', 'Quelle', 'Genau zugeordnet')
                 for invoice in p.candidates:
                     table.add_row(invoice.filename, invoice.service, ', '.join(invoice.months),
-                                  'ja' if invoice.assigned_to else 'nein', key=invoice.document_id)
+                                  '/'.join(source_names([invoice])),
+                                  'ja' if invoice.assigned_to else '–', key=invoice.document_id)
                 yield table
             with Horizontal(classes='buttons'):
-                yield Button('Rechnung öffnen', id='open', disabled=not (p.invoice or p.candidates))
-                if p.status == FOUND:
+                yield Button('Beleg öffnen', id='open', disabled=not (p.invoice or p.candidates))
+                if p.invoice:
                     yield Button('Auswahl bestätigen', id='assign')
                     yield Button('Zuordnung entfernen', id='remove', variant='error')
                 elif p.kind == PAYMENT and p.candidates:
-                    yield Button('Rechnung zuordnen', id='assign', variant='primary')
+                    yield Button('Genau zuordnen (optional)', id='assign')
                 yield Button('Lokale Rechnung hinzufügen', id='local', disabled=p.kind != PAYMENT)
                 yield Button('Schließen', id='close')
 
@@ -475,7 +492,7 @@ class GocoApp(App):
                     yield Button('Abrechnung importieren', id='import-statement', variant='warning', classes='hidden')
                 with Horizontal(id='filters'):
                     yield Input(placeholder='Suchen …', id='search')
-                    yield Select([(s, s) for s in (FOUND, MISSING, REVIEW, UNASSIGNED, 'Gutschrift / Ausgleich')],
+                    yield Select([(s, s) for s in (FOUND, MISSING, REVIEW, UNASSIGNED, OPEN, 'Gutschrift / Ausgleich')],
                                  prompt='Status', id='status')
                     yield Button('Belege abrufen', id='collect-payments', variant='primary')
                 yield Label('', id='counts')
@@ -511,11 +528,11 @@ class GocoApp(App):
         self.theme = 'goco-dunkel'
         self.update_title()
         table = self.screen_stack[0].query_one('#table', DataTable)
-        for label, key, width in [('Datum', 'date', 8), ('Händler', 'merchant', 13), ('Betrag', 'amount', 11),
-                                  ('Belege', 'evidence', 11), ('Status', 'status', 19)]:
+        for label, key, width in [('Datum', 'date', 8), ('Händler', 'merchant', 12), ('Betrag', 'amount', 11),
+                                  ('Belege', 'evidence', 13), ('Status', 'status', 18)]:
             table.add_column(label, key=key, width=width)
-        self.screen_stack[0].query_one('#invoice-table', DataTable).add_columns('Anbieter', 'Dienst', 'Rechnung', 'Abgerufen für',
-                                                               'Quelle', 'Zuordnung')
+        self.screen_stack[0].query_one('#invoice-table', DataTable).add_columns('Anbieter', 'Dienst', 'Beleg', 'Monat',
+                                                               'Quelle', 'Genau zugeordnet')
         self.screen_stack[0].query_one('#review-table', DataTable).add_columns('Datum', 'Händler / Anbieter', 'Betrag', 'Status',
                                                               'Was ist zu tun?')
         self.fill_settings()
@@ -606,8 +623,9 @@ class GocoApp(App):
         other = len(shown) - len(payments)
         statement = self.statement_status()
         self.screen_stack[0].query_one('#counts', Label).update(
-            (statement + ' · ' if statement else '') + f'{len(payments)} Zahlungen: {count(FOUND)} gefunden · {count(REVIEW)} zu prüfen · '
-            f'{count(UNASSIGNED)} nicht zugeordnet · {count(MISSING)} fehlt'
+            (statement + ' · ' if statement else '') + f'{len(payments)} Zahlungen: {count(FOUND)} gefunden · {count(MISSING)} fehlt · '
+            f'{count(REVIEW)} zu prüfen · {count(UNASSIGNED)} nicht zugeordnet'
+            + (f' · {count(OPEN)} Abruf offen' if count(OPEN) else '')
             + (f' · {other} Gutschriften/Ausgleiche' if other else ''))
 
     def statement_status(self):
@@ -646,15 +664,14 @@ class GocoApp(App):
         for invoice in self.overview.invoices:
             table.add_row(invoice.provider, invoice.service, invoice.filename, ', '.join(invoice.months),
                           ', '.join(sources.get(s, s) for s in invoice.sources),
-                          Text('zugeordnet', style='green') if invoice.assigned_to else Text('offen',
-                                                                                              style='#aabbd0'),
+                          Text('ja', style='green') if invoice.assigned_to else Text('–', style='#aabbd0'),
                           key=invoice.document_id)
 
     def fill_review(self):
         table = self.screen_stack[0].query_one('#review-table', DataTable)
         table.clear()
-        todo = {REVIEW: 'Passende Rechnung auswählen', MISSING: 'Rechnung beschaffen oder hinzufügen',
-                UNASSIGNED: 'Händler prüfen'}
+        todo = {REVIEW: 'Beleg prüfen', MISSING: 'Beleg beschaffen oder hinzufügen',
+                UNASSIGNED: 'Händler prüfen', OPEN: 'Belege abrufen'}
         for gap in self.overview.open_gaps:
             table.add_row(day(gap.first), gap.card_label, '', Text('▲ Abrechnung fehlt', style='yellow'),
                           'Kreditkartenabrechnung hinzufügen', key='gap|' + str(len(table.rows)))
@@ -667,6 +684,10 @@ class GocoApp(App):
                 table.add_row(', '.join(invoice.months), invoice.provider, '', Text('? Person unklar', style='yellow'),
                               f'Beleg {invoice.filename[:40]} liegt in keinem Personenordner · nicht im Abgleich',
                               key='unclear|' + invoice.document_id)
+        for invoice in getattr(self.overview, 'month_unclear', []):
+            table.add_row('', invoice.provider, '', Text('? Monat unklar', style='yellow'),
+                          f'Beleg {invoice.filename[:40]}: kein Monatsordner und kein Monat im Dateinamen · nicht im Abgleich',
+                          key='unclear|' + invoice.document_id)
 
     def fill_settings(self):
         from goco.models.accounts.config import load_config
@@ -818,12 +839,9 @@ class GocoApp(App):
             self.update_title()
 
     def scope_text(self):
-        from goco.controller.collect_period import period_months
-        from goco.controller.payments import _shift
-        months = period_months(self.period, 'Europe/Berlin')
-        before, after = _shift(months[0], -1)[0], _shift(months[-1], 1)[0]
-        return (f'Zahlungen / ZIP: {period_label(self.period)} · Belegsuche: {before} bis {after}\n'
-                'Nachbarmonate helfen bei der Zuordnung. ZIP enthält nur den gewählten Zeitraum.')
+        return (f'Zahlungen, Belege und ZIP: nur {period_label(self.period)}\n'
+                'Monat eines Belegs: Monatsordner in Drive, sonst Monat im Dateinamen, sonst Eingang der E-Mail.\n'
+                '„Gefunden“: mindestens ein Beleg des Dienstes in diesem Monat – kein Betragsabgleich je Zahlung.')
 
     @on(Button.Pressed, '#scope-info')
     def scope_info(self):
@@ -970,7 +988,7 @@ class GocoApp(App):
     def sort(self, event):
         keys = {'date': lambda p: p.booking_date, 'merchant': lambda p: (p.provider or '~', p.merchant),
                 'amount': lambda p: p.amount, 'status': lambda p: (p.kind, p.status),
-                'evidence': lambda p: sorted(p.invoice.sources) if p.invoice else []}
+                'evidence': lambda p: (len(month_receipts(p)), source_names(month_receipts(p)))}
         key = keys.get(event.column_key.value)
         if key:
             self.reverse = not getattr(self, 'reverse', True)
@@ -982,7 +1000,7 @@ class GocoApp(App):
     def open_detail(self, event):
         key = event.row_key.value
         if key.startswith('unclear|'):
-            invoice = next(i for i in self.overview.unclear if i.document_id == key[8:])
+            invoice = next(i for i in [*self.overview.unclear, *self.overview.month_unclear] if i.document_id == key[8:])
             self.open_file(invoice.path)
             return
         if key.startswith('gap|'):

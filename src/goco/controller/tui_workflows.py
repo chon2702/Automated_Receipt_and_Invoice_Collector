@@ -5,7 +5,7 @@ from pathlib import Path
 
 from goco.controller.commands import Context, ReconcilePeriod, ExportPeriod
 from goco.controller.collect_period import PeriodCollector, period_months
-from goco.controller.payments import build_overview, _shift
+from goco.controller.payments import build_overview
 from goco.models.accounts.config import load_config
 from goco.models import parse_month
 from goco.models.documents.pdf_text import extract_pdf_text
@@ -68,8 +68,8 @@ class Workflows:
         self.refresh()
 
     def scope(self, period):
-        months = period_months(period, self.config.timezone)
-        return [*_shift(months[0], -1), *months, *_shift(months[-1], 1)]
+        """The months collected and reconciled for a period: only its own months."""
+        return period_months(period, self.config.timezone)
 
     @property
     def fingerprint(self):
@@ -102,7 +102,11 @@ class Workflows:
             if key not in self.cache:
                 self.cache[key] = extract_pdf_text(path.read_bytes())
             return self.cache[key]
-        complete_vendors = {a['vendor_id'] for a in self.config.accounts if a['collection'] == 'gmail'} if complete else set()
+        # Gmail searches the Gmail-collected services; a Drive folder scan covers every service.
+        searched = ({a['vendor_id'] for a in self.config.accounts}
+                    if any(m.get('drive_folder_url') for m in self.config.mailboxes)
+                    else {a['vendor_id'] for a in self.config.accounts if a['collection'] == 'gmail'})
+        complete_vendors = searched if complete else set()
         overview = build_overview(self.config, self.store, period, period_months(period, self.config.timezone),
                                   text, self.assignments.load(), progress, complete_vendors, self.card_user,
                                   self.receipt_scope)
@@ -126,10 +130,8 @@ class Workflows:
         results = []
         with WriterLock(self.config.state_dir):
             coverage = self.coverage()
-            previous = coverage.copy()
             runs_before = self.run_fingerprint()
-            targets = [(period, central)] + [(month, [month]) for month in (months[0], months[-1])
-                                            if previous.get(month) is not True]
+            targets = [(period, central)]
             requested = {month for _, group in targets for month in group}
             # Invalidate first; interrupted or later failing scans cannot leave stale success.
             for month in requested:
@@ -245,5 +247,7 @@ class Workflows:
         months = period_months(period, self.config.timezone)
         person = self.card_user.name if self.card_user is not None else ''
         include = lambda doc: self.receipt_scope.visible(self.receipt_scope.owners(doc), person)
+        from goco.controller.commands import receipt_month_of
         with WriterLock(self.config.state_dir):
-            return self.store.export_period_zip(period, months, include=include, label=person or None)
+            return self.store.export_period_zip(period, months, include=include, label=person or None,
+                                                month_of=receipt_month_of(self.config))

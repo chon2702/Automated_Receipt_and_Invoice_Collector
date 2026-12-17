@@ -266,7 +266,8 @@ class CollectPeriod:
             summary = PeriodCollector(config, context.store, drive_clients=drive_clients,
                                       drive_errors=drive_errors, card_user=context.card_user).collect(self.period)
             if self.zip:
-                summary.export = context.store.export_period_zip(self.period, summary.months)
+                summary.export = context.store.export_period_zip(self.period, summary.months,
+                                                                 month_of=receipt_month_of(config))
         return CommandResult(summary, int(summary.failed))
 
 
@@ -280,7 +281,15 @@ class ExportPeriod:
 
         months = period_months(self.period, context.config.timezone)
         with WriterLock(context.config.state_dir):
-            return CommandResult(context.store.export_period_zip(self.period, months))
+            return CommandResult(context.store.export_period_zip(self.period, months,
+                                                                 month_of=receipt_month_of(context.config)))
+
+
+def receipt_month_of(config):
+    """A receipt's own month for the ZIP (Drive month folder, month in the file name, e-mail month)."""
+    from goco.models.receipt_scope import drive_folders, receipt_month
+    paths = drive_folders(config)
+    return lambda doc, collected: receipt_month(doc, paths, collected)
 
 
 @dataclass(frozen=True)

@@ -87,3 +87,7 @@ Owner-accepted. Statuses Gefunden / Fehlt / Abruf offen / Nicht zugeordnet / Zu 
 ## Simplified settings and statement workflow — 17 December 2026
 
 Owner-accepted. Settings: Darstellung (Hell/Dunkel), Gmail-Konto with „Gmail anmelden“, Google-Drive-Ordner with „Link speichern“/„Drive anmelden“, Person (Admin only). Header: Gmail address and period. No missing-statement warning before „Belege abrufen“.
+
+## Receipt interaction and annual inventory — 17 December 2026
+
+Accepted by the owner. Double-click opens receipt PDFs; single click selects only. Startup and navigation do not collect or reconcile. „Ganzes Jahr“ is a receipt inventory without card reconciliation. Real Windows mouse interaction is still unverified (desktop locked); simulated Textual mouse events are not a substitute.

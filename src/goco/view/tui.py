@@ -86,6 +86,39 @@ def evidence_cell(payment, complete):
                 style='green' if payment.status == FOUND else 'yellow')
 
 
+class ClickTable(DataTable):
+    """A single click only selects a row; a double-click or Enter opens it."""
+
+    async def _on_click(self, event):
+        meta = event.style.meta
+        if (event.chain < 2 and meta.get('row', -1) >= 0 and meta.get('column', -1) >= 0
+                and self.show_cursor and self.cursor_type != 'none' and not meta.get('out_of_bounds', False)):
+            event.prevent_default()  # skip DataTable's click, which also opens an already selected row
+            event.stop()
+            self._set_hover_cursor(True)
+            from textual.coordinate import Coordinate
+            self.cursor_coordinate = Coordinate(meta['row'], meta['column'])
+            self._scroll_cursor_into_view(animate=True)
+
+
+def year_rows(invoices):
+    """Annual inventory: receipts grouped by service, then month (first row of a group carries its labels)."""
+    groups = {}
+    for invoice in invoices:
+        groups.setdefault((invoice.provider or invoice.service, (invoice.months or [''])[0]), []).append(invoice)
+    rows, last_service = [], None
+    for (service, month), items in sorted(groups.items(), key=lambda g: (g[0][0].lower(), g[0][1])):
+        for n, invoice in enumerate(sorted(items, key=lambda i: i.filename.lower())):
+            rows.append((service if service != last_service else '', month_label(month) if n == 0 else '',
+                         str(len(items)) if n == 0 else '', invoice))
+            last_service = service
+    return rows
+
+
+def month_label(month):
+    return f'{MONTHS[int(month[5:7]) - 1][:3]} {month[2:4]}' if len(month) == 7 else month
+
+
 def local_pdf_path(raw):
     """A path as users paste it: quoted, file:// URL, %20-encoded, with umlauts."""
     text = (raw or '').strip().strip('"').strip("'")
@@ -281,7 +314,7 @@ class PaymentDetail(ModalScreen):
                 yield Label(Text(p.invoice.filename if p.invoice else '–'))
             if p.candidates:
                 yield Label(f'Belege des Monats ({len(month_receipts(p))})', classes='section')
-                table = DataTable(id='candidates', cursor_type='row', zebra_stripes=True)
+                table = ClickTable(id='candidates', cursor_type='row', zebra_stripes=True)
                 table.add_columns('Beleg', 'Dienst', 'Monat', 'Quelle', 'Genau zugeordnet')
                 for invoice in p.candidates:
                     table.add_row(invoice.filename, invoice.service, ', '.join(invoice.months),
@@ -318,6 +351,12 @@ class PaymentDetail(ModalScreen):
     @on(Button.Pressed, '#open')
     def open_pdf(self):
         invoice = self._selected()
+        self.app.open_file(invoice.path)
+
+    @on(DataTable.RowSelected, '#candidates')
+    def open_candidate(self, event):
+        # Double-click or Enter opens the receipt; nothing is assigned or changed.
+        invoice = next(i for i in self.payment.candidates if i.document_id == event.row_key.value)
         self.app.open_file(invoice.path)
 
     @on(Button.Pressed, '#assign')
@@ -470,17 +509,17 @@ class GocoApp(App):
                                  prompt='Status', id='status')
                     yield Button('Belege abrufen', id='collect-payments', variant='primary')
                 yield Label('', id='counts')
-                yield DataTable(id='table', cursor_type='row', zebra_stripes=True)
+                yield ClickTable(id='table', cursor_type='row', zebra_stripes=True)
             with TabPane('Rechnungen', id='invoices'):
                 with Horizontal(classes='actions'):
                     yield Button('PDF öffnen', id='open-invoice')
                     yield Button('Belegordner öffnen', id='open-archive')
-                yield DataTable(id='invoice-table', cursor_type='row', zebra_stripes=True)
+                yield ClickTable(id='invoice-table', cursor_type='row', zebra_stripes=True)
             with TabPane('Prüffälle', id='review'):
                 with Horizontal(classes='actions'):
                     yield Button('Fehlende Abrechnung ergänzen …', id='recovery', classes='hidden', variant='warning')
                     yield Button('Kartenabgleich erneut prüfen', id='reconcile')
-                yield DataTable(id='review-table', cursor_type='row', zebra_stripes=True)
+                yield ClickTable(id='review-table', cursor_type='row', zebra_stripes=True)
             with TabPane('Export', id='export'):
                 with VerticalScroll():
                     yield Label('ZIP-Zeitraum', classes='section')
@@ -523,10 +562,8 @@ class GocoApp(App):
         self.register_theme(GOCO_LIGHT)
         self.theme = 'goco-dunkel'
         self.update_title()
-        table = self.screen_stack[0].query_one('#table', DataTable)
-        for label, key, width in [('Datum', 'date', 8), ('Händler', 'merchant', 12), ('Betrag', 'amount', 11),
-                                  ('Belege', 'evidence', 13), ('Status', 'status', 18)]:
-            table.add_column(label, key=key, width=width)
+        self.table_mode = None
+        self.set_table_mode(False)
         self.screen_stack[0].query_one('#invoice-table', DataTable).add_columns('Anbieter', 'Dienst', 'Beleg', 'Monat',
                                                                'Quelle', 'Genau zugeordnet')
         self.screen_stack[0].query_one('#review-table', DataTable).add_columns('Datum', 'Händler / Anbieter', 'Betrag', 'Status',
@@ -596,8 +633,8 @@ class GocoApp(App):
     def statement_gaps(self):
         """Missing card statements, reported only after "Belege abrufen" searched them for the period."""
         o = self.overview
-        if o is None or not getattr(o, 'statement_search', ''):
-            return []  # not searched yet: the view stays neutral
+        if o is None or not getattr(o, 'statement_search', '') or len(o.period) == 4:
+            return []  # not searched yet, or a whole year (receipts only): the view stays neutral
         if o.open_gaps:
             return o.open_gaps
         if not getattr(o, 'statement_files', None):  # no statement of the person for the period at all
@@ -619,7 +656,49 @@ class GocoApp(App):
                     continue
             yield p
 
+    @property
+    def is_year(self):
+        return len(self.period) == 4
+
+    def set_table_mode(self, year):
+        """Month: card payments. Whole year: the receipt inventory (no card comparison)."""
+        mode = (year, self.size.width if year else 0)  # the receipt name column uses the window width
+        if self.table_mode == mode:
+            return
+        self.table_mode = mode
+        table = self.screen_stack[0].query_one('#table', DataTable)
+        table.clear(columns=True)
+        columns = ([('Dienst', 'service', 16), ('Monat', 'month', 6), ('Anzahl', 'count', 6),
+                    ('Beleg', 'file', max(20, self.size.width - 59)), ('Quelle', 'source', 11)] if year else
+                   [('Datum', 'date', 8), ('Händler', 'merchant', 12), ('Betrag', 'amount', 11),
+                    ('Belege', 'evidence', 13), ('Status', 'status', 18)])
+        for label, key, width in columns:
+            table.add_column(label, key=key, width=width)
+        self.screen_stack[0].query_one('#status', Select).display = not year
+        self.screen_stack[0].query_one('#reconcile', Button).display = not year  # no card comparison for a year
+
+    def refresh_year(self):
+        table = self.screen_stack[0].query_one('#table', DataTable)
+        table.clear()
+        search = self.screen_stack[0].query_one('#search', Input).value.strip().lower()
+        invoices = [i for i in self.overview.invoices
+                    if not search or search in f'{i.provider} {i.service} {i.filename}'.lower()]
+        sources = {'gmail': 'Gmail', 'google_drive': 'Drive'}
+        for service, month, count, invoice in year_rows(invoices):
+            table.add_row(Text(service, style='bold'), month, count, Text(invoice.filename),
+                          '/'.join(sources.get(s, s) for s in invoice.sources), key=invoice.document_id)
+        person = f'Person {self.overview.context} · ' if getattr(self.overview, 'context', '') else ''
+        by_source = lambda key: sum(key in i.sources for i in invoices)
+        self.screen_stack[0].query_one('#counts', Label).update(
+            f'{person}Jahr {self.period}: {len(invoices)} Belege · {len({i.provider or i.service for i in invoices})} Dienste · '
+            f'{len({(i.months or [""])[0] for i in invoices})} Monate · Gmail {by_source("gmail")} · Drive {by_source("google_drive")} · '
+            'kein Kartenabgleich')
+
     def refresh_table(self):
+        self.set_table_mode(self.is_year)
+        if self.is_year:
+            self.refresh_year()
+            return
         table = self.screen_stack[0].query_one('#table', DataTable)
         table.clear()
         shown = list(self.visible_payments())
@@ -658,6 +737,12 @@ class GocoApp(App):
         o = self.overview
         if o is None:
             return []
+        if len(o.period) == 4:
+            return [f'Zeitraum: {period_label(o.period)} ({day(o.start)} – {day(o.end)})',
+                    f'Vorhandene Belege: {len(o.invoices)}, nach Dienst und Monat',
+                    'Jahresübersicht: Belegsammlung und Bestand. Kein Kartenabgleich, keine Aussage über Vollständigkeit.',
+                    'Belegsuche: ' + ', '.join(f'{name} ' + ('abgerufen' if (o.source_complete or {}).get(key) else 'noch nicht abgerufen')
+                                               for name, key in (('Gmail', 'gmail'), ('Drive', 'google_drive')))]
         return [f'Zeitraum: {period_label(o.period)} ({day(o.start)} – {day(o.end)})',
                  f'Karten: {", ".join(o.cards.values())}',
                  f'Belege des Zeitraums: {len(o.invoices)}'
@@ -695,7 +780,7 @@ class GocoApp(App):
         for gap in self.statement_gaps():
             table.add_row(day(gap.first), gap.card_label, '', Text('▲ Abrechnung fehlt', style='yellow'),
                           'Kreditkartenabrechnung hinzufügen', key='gap|' + str(len(table.rows)))
-        for p in self.overview.payments:
+        for p in ([] if self.is_year else self.overview.payments):  # a year lists receipts, not payments
             if p.kind == PAYMENT and p.status != FOUND:
                 table.add_row(day(p.booking_date), p.provider or p.merchant[:34], Text(euro(p.amount), justify='right'),
                               status_cell(p), f'{todo[p.status]} · {p.reason}', key=p.key)
@@ -851,6 +936,8 @@ class GocoApp(App):
         if header:
             header.first().set_class(event.size.width < 72, 'narrow')
             self.update_title()
+        if self.overview is not None and self.is_year and getattr(self, 'table_mode', None) is not None:
+            self.call_after_refresh(self.refresh_table)  # wider window: longer receipt names
 
     def scope_text(self):
         return (f'Zahlungen, Belege und ZIP: nur {period_label(self.period)}\n'
@@ -979,6 +1066,9 @@ class GocoApp(App):
     @on(DataTable.RowSelected, '#review-table')
     def open_detail(self, event):
         key = event.row_key.value
+        if self.is_year and event.data_table.id == 'table':  # annual inventory: rows are receipts
+            self.open_file(next(i for i in self.overview.invoices if i.document_id == key).path)
+            return
         if key.startswith('unclear|'):
             invoice = next(i for i in [*self.overview.unclear, *self.overview.month_unclear] if i.document_id == key[8:])
             self.open_file(invoice.path)

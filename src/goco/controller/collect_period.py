@@ -155,8 +155,10 @@ class PeriodCollector:
     """Run the configured sources for one period concurrently."""
 
     def __init__(self, config, store, gmail_clients=None, mailbox_errors=None, drive_clients=None,
-                 drive_errors=None, progress=None, drive_progress=None, now=None, card_user=None):
+                 drive_errors=None, progress=None, drive_progress=None, now=None, card_user=None,
+                 receipts_only=False):
         self.config = config
+        self.receipts_only = receipts_only  # receipts only: no card statements, no card comparison
         self.card_user = card_user
         self.store = store
         self.gmail_clients = gmail_clients or {}
@@ -194,7 +196,7 @@ class PeriodCollector:
         if sources[DRIVE].status != 'not_configured':
             self._export_drive(sources[DRIVE])
         summary = PeriodSummary(period, months, started, utcnow(), sources, account_ids)
-        summary.bank = self._bank(sources[DRIVE], period, months)
+        summary.bank = None if self.receipts_only else self._bank(sources[DRIVE], period, months)
         return summary
 
     def _bank(self, drive, period, months):
@@ -263,7 +265,8 @@ class PeriodCollector:
             try:
                 collector = DriveCollector(self.config, self.store, mailbox['id'],
                                            client=self.drive_clients.get(mailbox['id']), card_user=self.card_user)
-                summary, mailbox_stats = collector.collect(window, on_progress=self.drive_progress)
+                summary, mailbox_stats = collector.collect(window, on_progress=self.drive_progress,
+                                                           receipts_only=self.receipts_only)
             except Exception as error:
                 # Drive errors carry stable codes; anything else is reported by its class only.
                 reason = str(error) if isinstance(error, DriveError) else 'collection_failed'

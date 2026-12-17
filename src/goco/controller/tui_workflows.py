@@ -107,8 +107,9 @@ class Workflows:
                     if any(m.get('drive_folder_url') for m in self.config.mailboxes)
                     else {a['vendor_id'] for a in self.config.accounts if a['collection'] == 'gmail'})
         complete_vendors = searched if complete else set()
+        # A whole year shows the receipt inventory only: no amounts are read for a card comparison.
         overview = build_overview(self.config, self.store, period, period_months(period, self.config.timezone),
-                                  text, self.assignments.load(), progress, complete_vendors, self.card_user,
+                                  (lambda path: '') if len(period) == 4 else text, self.assignments.load(), progress, complete_vendors, self.card_user,
                                   self.receipt_scope)
         by_source = self.coverage('sources')
         overview.source_complete = {source: all((by_source.get(month) or {}).get(source) is True
@@ -142,6 +143,8 @@ class Workflows:
         self.refresh()
         months = self.scope(period)
         central = period_months(period, self.config.timezone)
+        # A whole year collects and lists receipts only: no card statements, no card comparison.
+        receipts_only = len(period) == 4
         results = []
         with WriterLock(self.config.state_dir):
             coverage = self.coverage()
@@ -155,7 +158,8 @@ class Workflows:
             statements = self.coverage('statements')
             for month in requested:
                 sources[month] = {'gmail': False, 'google_drive': False}
-                statements.pop(month, None)  # an interrupted run leaves the statement search undone
+                if not receipts_only:
+                    statements.pop(month, None)  # an interrupted run leaves the statement search undone
             def save():
                 atomic_json(self.coverage_path, {'schema_version': 1, 'config_sha256': self.fingerprint,
                                                 'months': coverage, 'sources': sources, 'statements': statements,
@@ -165,7 +169,7 @@ class Workflows:
             for target, covered in targets:
                 progress(f'Abruf {target}: Gmail und Drive …')
                 summary = PeriodCollector(self.config, self.store, drive_clients=clients, drive_errors=errors,
-                    card_user=self.card_user,
+                    card_user=self.card_user, receipts_only=receipts_only,
                     progress=lambda box, count: progress(f'Gmail: {count} Nachrichten geprüft'),
                     drive_progress=lambda stats: progress('Drive: Dateien werden geprüft …')).collect(target)
                 source_ok = any(s.status == 'completed' for s in summary.sources.values())
@@ -187,6 +191,8 @@ class Workflows:
                     drive = summary.sources.get('google_drive')
                     failed_download = any(item.get('status') == 'download_failed'
                                           for item in getattr(drive, 'statements', []) or [])
+                    if receipts_only:
+                        continue
                     statements[month] = ('not_configured' if status('google_drive') == 'not_configured' else
                                          'searched' if status('google_drive') == 'completed' and not failed_download
                                          else 'failed')

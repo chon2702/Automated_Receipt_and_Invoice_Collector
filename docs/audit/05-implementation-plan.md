@@ -630,3 +630,16 @@ Missing card statements are reported only after „Belege abrufen“ searched th
 Root cause of „Vorgang fehlgeschlagen (DuplicateIds)“: the settings view was rebuilt after each action with `remove_children()` followed by `mount()`; the removal is asynchronous, so the new widgets met the old IDs and the rebuild stopped half way (empty view). Settings are now composed once and only refilled. The normal view holds Hell/Dunkel, the Gmail account, the Drive link (save, Drive sign-in) and, for Admin only, the person; access check, connection check, extra mailboxes and storage choice left the normal view (storage stays in first-time setup). The header shows only the authenticated Gmail address and the period; Admin sees „Person VA/VL“ above the payment table.
 
 Acceptance on an isolated profile copy with real collections: local statement reused (0 downloads), statement only in Drive downloaded once, November searched without statement (notice), broken Drive link reported as failed search, import of the October statement restored 12 payments / 11 found, VA only …8292, VL only …5384, unknown address without person choice and payments, repeated settings navigation and actions without DuplicateIds; 707 originals and assignments unchanged. Full suite 954 passed, 1 skipped.
+
+## Receipt interaction and annual inventory — 17 December 2026
+
+Accepted by the owner on 17 December 2026.
+
+- A single click on a receipt row only selects it; a double-click (or Enter) opens the original PDF in the default viewer. This applies to Rechnungen, the receipt list in payment details, review cases with a receipt and the whole-year list. A double-click in the payment table opens the payment details. A double-click never assigns, changes or deletes.
+- Startup and switching month, year, person or view only read stored results. Only „Belege abrufen“ collects and reconciles; a manual statement import refreshes the reconciliation. The existing code already behaved this way; it is now covered by a test.
+- „Ganzes Jahr“ collects Gmail and personal Drive receipts only. Credit card statements are neither read nor downloaded, the monthly statement-search state stays untouched, and the payment view lists receipts by service and month with counts and sources. No card reconciliation, statement warnings, import prompts or missing marks.
+- The year inventory reads no PDF amounts, which reduced its load time in the package from about 2 minutes to a few seconds.
+
+Verification: full suite 964 passed, 1 skipped. Packaged test build on an isolated profile copy: startup and navigation left all profile and archive files unchanged; October collection 0 downloads with the statement found; year collection 0 statements and no reconciliation; personal year ZIPs VA 161, VL 48, 0 failures; real Windows Terminal rendering at 120×40 and 80×24.
+
+Open: real Windows mouse interaction (single click, double-click) was not verified because the desktop was locked; the double-click was only exercised with simulated Textual events. At 80×24 the payment table shows four rows and the settings need scrolling.

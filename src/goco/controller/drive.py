@@ -110,7 +110,7 @@ class DriveCollector:
             pass
         return {'schema_version': 1, 'folder_id': folder_id, 'files': {}}
 
-    def collect(self, window=None, on_progress=None, statements_only=False):
+    def collect(self, window=None, on_progress=None, statements_only=False, receipts_only=False):
         """Collect PDFs of the folder; with window=(start_epoch, end_epoch) only files whose
         Drive upload or change time falls into it. Files without a Drive time are processed
         and counted as period_unknown instead of being dropped."""
@@ -150,7 +150,8 @@ class DriveCollector:
                 source = SourceRef(METHOD, origin, mailbox_id=self.mailbox['id'], attachment_id=file_id)
                 details = {'filename': name, 'drive_folder_path': item['folder_path'], 'drive_file_id': file_id}
                 if STATEMENT_NAME.match(name):  # statements are never receipts; their period is in the content
-                    self._statement(client, item, version, state, stats)
+                    if not receipts_only:  # the annual receipt inventory does not look at statements
+                        self._statement(client, item, version, state, stats)
                     continue
                 if statements_only:  # looking again for a statement the user just uploaded
                     continue
